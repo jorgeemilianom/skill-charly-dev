@@ -175,8 +175,12 @@ def evaluate(text, prev=None, expected_ports=(22, 80, 443), max_backup_age_h=26)
     # --- anomalías
     an = S.get("anomalies", [])
     tmpproc = sub(an, "procesos ejecutando desde")
-    if tmpproc:
-        add("alta", "anomalías", "Procesos ejecutándose desde /tmp, /dev/shm o binarios borrados (posible compromiso)", "; ".join(tmpproc[:5]))
+    suspicious = [p for p in tmpproc if re.search(r"exe=/(tmp|dev/shm|var/tmp)/", p)]
+    deleted = [p for p in tmpproc if p not in suspicious and "(deleted)" in p]
+    if suspicious:
+        add("alta", "anomalías", "Procesos ejecutándose desde directorios temporales (posible compromiso)", "; ".join(suspicious[:5]))
+    if deleted:
+        add("media", "anomalías", "Procesos usando binarios reemplazados (revisar reinicio de servicios)", "; ".join(deleted[:5]))
     tmpbin = sub(an, "ejecutables en")
     if tmpbin:
         add("media", "anomalías", "Binarios ELF en directorios temporales", "; ".join(tmpbin[:5]))
@@ -229,7 +233,9 @@ def evaluate(text, prev=None, expected_ports=(22, 80, 443), max_backup_age_h=26)
             d = datetime.strptime(m.group(1), "%Y-%m-%d").replace(tzinfo=timezone.utc)
             newest = d if not newest or d > newest else newest
     dbs = sub(svc, "contenedores de DB")
-    if dbs and (not newest or (now - newest).total_seconds() / 3600 > max_backup_age_h + 24):
+    if "scan_truncated=yes" in S.get("backups", []):
+        add("baja", "cobertura", "Búsqueda de dumps incompleta por tiempo límite", "")
+    elif dbs and (not newest or (now - newest).total_seconds() / 3600 > max_backup_age_h + 24):
         add("alta", "backups", "Hay contenedores de DB pero ningún dump reciente en disco", "; ".join(dbs[:4]), "db-backup-now")
 
     # --- diferencias contra la corrida anterior

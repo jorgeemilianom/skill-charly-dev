@@ -1,6 +1,6 @@
 ---
 name: m-dev-db-sync
-description: "Pulls a fresh production DB snapshot over SSH for local development, with an interactive first-time setup for connection and per-project settings. Use for 'db-sync <project>' or 'db-sync config <project>'. Delegated to by /m-dev for the 'db-sync' subcommand. Requires DB_SYNC_REPOS to be configured."
+description: "Use /m-dev-db-sync <project> to fetch a production DB snapshot for local development or configure its connection."
 allowed-tools: Bash Read Write
 ---
 

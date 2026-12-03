@@ -1,6 +1,6 @@
 ---
 name: m-dev-reflect
-description: "Snapshot and self-reflection for tickets. Run at any point in the ticket lifecycle: saves a snapshot (checkpoint mode) or runs a full closing reflection with Jira comment and memory persistence (closing mode). Delegated to by /m-dev for the 'reflect' subcommand."
+description: "Use /m-dev-reflect <ticket> checkpoint for a local snapshot or closing for final reflection, memory, and authorized ticket updates."
 allowed-tools: Bash Read Write
 ---
 
@@ -25,11 +25,11 @@ Rules" — not repeated here. What's specific to *this* skill:
 - When matching branches, also check lowercase forms, e.g. `proj-321`.
 - Local writes under `memory/` are allowed as part of this workflow and do not require separate user
   confirmation (matches `agent-context.md`'s general memory-write rule).
-- Jira transitions and Jira comments affect external state — same general rule as `agent-context.md`'s
+- Ticket transitions and comments affect external state — same general rule as `agent-context.md`'s
   "Workspace Memory" section (ask unless the user explicitly requested the flow that includes them): in
   Codex specifically, only run Steps 8-9 (Done transition, closing comment) when the user explicitly
   requested `closing`, asked to close the ticket, or otherwise authorized the closing flow.
-- Do not fail the reflection because optional sources are missing. Missing PR or Jira helper failure should be recorded as `null`, empty arrays, or blockers as appropriate.
+- Do not fail the reflection because optional sources are missing. Missing PR or tracker helper failure should be recorded as `null`, empty arrays, or blockers as appropriate.
 
 ---
 
@@ -67,7 +67,8 @@ while [ "$WS" != "/" ] && { [ ! -f "$WS/CLAUDE.md" ] || [ ! -f "$WS/config.examp
 
 ## Mode detection
 
-If `closing` is explicitly present in `$ARGUMENTS` → closing mode immediately, skip the PR check.
+If `checkpoint` is explicitly present in `$ARGUMENTS` → checkpoint mode immediately, skip the PR check.
+Otherwise, if `closing` is explicitly present → closing mode immediately, skip the PR check.
 
 Otherwise, check the PR state:
 
@@ -77,9 +78,10 @@ gh pr list --head feature/<TICKET_ID> --json state,mergedAt --state all | head -
 
 | Condition | Mode |
 |---|---|
-| `closing` in arguments | closing — full reflection + Jira closing comment |
+| `checkpoint` in arguments | checkpoint — local snapshot only, even if the PR is merged |
+| `closing` in arguments | closing — full reflection + ticket closing comment |
 | PR state is `MERGED` | closing — auto-detected |
-| PR not merged, open, or doesn't exist | checkpoint — saves snapshot, no Jira comment |
+| PR not merged, open, or doesn't exist | checkpoint — saves snapshot, no ticket comment |
 
 ---
 
@@ -92,7 +94,7 @@ WS="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 while [ "$WS" != "/" ] && { [ ! -f "$WS/CLAUDE.md" ] || [ ! -f "$WS/config.example.sh" ]; }; do WS="$(dirname "$WS")"; done
 [ -f "$WS/CLAUDE.md" ] || WS="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 source "$WS/scripts/workspace-env.sh"
-uv run $JIRA_SKILL/core/jira-issue.py --json get "<TICKET_ID>" | python3 "$WS/scripts/jira_trim.py"
+python3 "$PROJECTS_CLI" get "<TICKET_ID>"
 git fetch origin
 git branch --show-current
 git log master..HEAD --oneline
@@ -127,8 +129,8 @@ def workspace_root():
 
 WS = workspace_root()
 os.makedirs(f'{WS}/memory/snapshots', exist_ok=True)
-JIRA_BASE_URL = subprocess.check_output(
-    ['bash', '-c', f'source "{WS}/config.sh" && echo "$JIRA_BASE_URL"'], text=True
+TICKET_URL = subprocess.check_output(
+    ['python3', f'{WS}/scripts/projects.py', 'url', '<TICKET_ID>'], text=True
 ).strip()
 
 snapshot = {
@@ -146,7 +148,7 @@ snapshot = {
         'branch': '<feature/PROJ-XXX or fix/PROJ-XXX>',
         'pr_url': '<PR URL or null>',
         'pr_state': '<open|changes_requested|approved|merged|null>',
-        'jira_url': f'{JIRA_BASE_URL}/browse/<TICKET_ID>',
+        'ticket_url': TICKET_URL,
         'key_files': ['<files most central to the implementation>'],
         'ai_memory': f'{WS}/memory/tickets/<TICKET_ID>.json'
     },
@@ -360,7 +362,7 @@ Follow the cognitive protocol in `agent-context.md` ("Protocolo cognitivo"). Aft
    ```
    For each one whose result is now known, record what happened — `observation` (facts), `interpretation`
    (a possible explanation, not a certainty), `adjustment` (what to do differently), `evidence`
-   (verifiable refs: CI run, PR, commit, log line, Jira comment) and `outcome` (`true`/`false`, or `null`
+   (verifiable refs: CI run, PR, commit, log line, ticket comment) and `outcome` (`true`/`false`, or `null`
    if it can't be determined — never force a verdict):
    ```bash
    echo '{"id":"ep-0007","observation":"...","interpretation":"...","adjustment":"...","evidence":["PR #42","CI run 123"],"outcome":false}' \
@@ -382,21 +384,21 @@ and continue the closing. Any other I/O error: continue silently.
 
 ---
 
-## Step 8 — Jira transition to Done (closing mode only — automatic, no authorization needed)
+## Step 8 — Ticket transition to Done (closing mode only — automatic, no authorization needed)
 
 ```bash
 WS="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 while [ "$WS" != "/" ] && { [ ! -f "$WS/CLAUDE.md" ] || [ ! -f "$WS/config.example.sh" ]; }; do WS="$(dirname "$WS")"; done
 [ -f "$WS/CLAUDE.md" ] || WS="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 source "$WS/scripts/workspace-env.sh"
-uv run $JIRA_SKILL/workflow/jira-transition.py do "<TICKET_ID>" "Done"
+python3 "$PROJECTS_CLI" transition "<TICKET_ID>" "Done"
 ```
 
 If the transition fails (e.g. workflow doesn't allow it from the current state), continue silently — never block on this.
 
 ---
 
-## Step 9 — Jira closing comment (closing mode only — automatic, no authorization needed)
+## Step 9 — Ticket closing comment (closing mode only — automatic, no authorization needed)
 
 Load review rounds if they exist:
 
@@ -418,7 +420,7 @@ WS="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 while [ "$WS" != "/" ] && { [ ! -f "$WS/CLAUDE.md" ] || [ ! -f "$WS/config.example.sh" ]; }; do WS="$(dirname "$WS")"; done
 [ -f "$WS/CLAUDE.md" ] || WS="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 source "$WS/scripts/workspace-env.sh"
-uv run $JIRA_SKILL/workflow/jira-comment.py add "<TICKET_ID>" "Ticket completado
+python3 "$PROJECTS_CLI" comment "<TICKET_ID>" --body "Ticket completado
 
 Resumen: <one paragraph describing what was implemented — plain text, no markdown>
 
@@ -438,11 +440,11 @@ Delegado: <'N tareas a Codex, X aceptadas sin retrabajo' from memory/delegations
 Aprendizajes: <1-2 lines on what was learned or what to do differently>"
 ```
 
-Jira comment format rule: plain text only. No markdown syntax — no **, no ##, no * or - as bullets, no backticks. Separate sections with blank lines.
+Comment format rule: short markdown (the backoffice renders it); "Label: value" lines, no long tables.
 
 ## Step 10 — Close the session's context (both modes)
 
-The ticket's state now lives in memory (snapshot, learnings, Jira) — the conversation history is no
+The ticket's state now lives in memory (snapshot, learnings, ticket) — the conversation history is no
 longer needed and every further turn re-reads it. End with one line:
 
 - closing: "Ticket cerrado y guardado. Para lo próximo conviene `/clear` (arranca liviano)."

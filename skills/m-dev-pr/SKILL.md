@@ -1,6 +1,6 @@
 ---
 name: m-dev-pr
-description: "Create a pull request or handle review comments for a ticket. Phase 1: pre-PR scan, build PR body, create PR via gh, post Jira comment, run /code-review ultra. Phase 2 (subcommand 'review'): record review round, implement fixes, validate, commit, push. Delegated to by /m-dev for PR creation and review handling."
+description: "Use /m-dev-pr <ticket> to create a PR, or /m-dev-pr <ticket> review to handle review comments, tests, fixes, and CI."
 allowed-tools: Bash Read Write
 ---
 
@@ -65,7 +65,7 @@ git diff $BASE_BRANCH...HEAD
 Flag and fix each of the following before continuing:
 
 - **Debug logs**: `fmt.Println`, `console.log`, `log.Printf`, `var_dump`, `dd()` added for debugging (not production observability)
-- **TODOs without a ticket**: `// TODO: fix this` not linked to a Jira issue
+- **TODOs without a ticket**: `// TODO: fix this` not linked to a ticket
 - **Stray files**: `.env`, `*.local`, generated binaries, IDE configs, `vendor/` changes that shouldn't be committed
 - **Misnamed identifiers**: function or variable names that contradict what they actually do
 - **Hardcoded values**: magic strings or numbers that belong in config or constants
@@ -156,15 +156,15 @@ EOF
 ```
 
 After the PR is created, capture the URL from the `gh pr create` output, then — both automatic, no
-authorization needed — post a Jira comment **and** add the PR as a structured web link (so it shows in
-the issue's Links panel, not just buried in comment text):
+authorization needed — post a ticket comment **and** add the PR as a structured web link (so it shows in
+the issue's Links panel in the backoffice, not just buried in comment text):
 
 ```bash
 WS="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 while [ "$WS" != "/" ] && { [ ! -f "$WS/CLAUDE.md" ] || [ ! -f "$WS/config.example.sh" ]; }; do WS="$(dirname "$WS")"; done
 [ -f "$WS/CLAUDE.md" ] || WS="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 source "$WS/scripts/workspace-env.sh"
-uv run $JIRA_SKILL/workflow/jira-comment.py add "<TICKET_ID>" "PR abierto
+python3 "$PROJECTS_CLI" comment "<TICKET_ID>" --body "PR abierto
 
 Titulo: [$PR_PREFIX][<TICKET_ID>] <brief description>
 URL: <PR_URL>
@@ -175,14 +175,14 @@ Archivos cambiados: N
 Cambios principales:
 <2-4 lines of plain text describing the changes — no bullet symbols, no markdown>"
 
-uv run $JIRA_SKILL/utility/jira-weblink.py add "<TICKET_ID>" \
-  --url "<PR_URL>" --title "PR: [$PR_PREFIX][<TICKET_ID>] <brief description>"
+python3 "$PROJECTS_CLI" weblink "<TICKET_ID>" "<PR_URL>" \
+  --title "PR: [$PR_PREFIX][<TICKET_ID>] <brief description>"
 ```
 
 If the weblink call fails (e.g. a duplicate from a re-run), continue silently — the comment above
 already has the URL, this is additive polish, never a blocker.
 
-Jira comment format rule: plain text only. No markdown — no **, no ##, no * or - as bullets, no backticks. Separate sections with blank lines. Use "Label: value" for structured data.
+Comment format rule: short markdown (the backoffice renders it). Use "Label: value" lines for structured data; no long tables.
 
 ### Post-PR: /code-review ultra
 
@@ -210,6 +210,9 @@ If the user confirms, run `/m-dev-reflect <TICKET_ID>` immediately.
 ## Phase 2 — Review Handling
 
 Triggered when the user shares PR review comments, or via subcommand `review`.
+
+Evaluate each comment with `skills/receiving-code-review/SKILL.md`: verify it against the code
+before applying it, and push back with technical reasons when it does not hold for this repo.
 
 **Before implementing anything**, record this review round:
 

@@ -297,6 +297,39 @@ class BeliefsTest(Base):
 
 
 class ContextAndHooksTest(Base):
+    def test_context_hook_retries_missing_digest(self):
+        compiled = self.ws.path("compiled")
+        os.makedirs(compiled)
+        sid = f"retry-{os.getpid()}-{id(self)}"
+        event = {"hook_event_name": "UserPromptSubmit", "session_id": sid,
+                 "prompt": "Revisar repo-a y repo-b"}
+
+        # An absent compiled file must not consume its one injection opportunity.
+        with open(os.path.join(compiled, "repo-repo-a.md"), "w") as f:
+            f.write("## repo-a\n" + "A" * 6000)
+        first = self.ws.run("context_hook.py", stdin=json.dumps(event), check=0)
+        self.assertIn("repo-a", first.stdout)
+        with open(os.path.join(compiled, "repo-repo-b.md"), "w") as f:
+            f.write("## repo-b\n" + "B" * 6000)
+        second = self.ws.run("context_hook.py", stdin=json.dumps(event), check=0)
+        self.assertIn("repo-b", second.stdout)
+        self.assertEqual(self.ws.run("context_hook.py", stdin=json.dumps(event), check=0).stdout, "")
+
+    def test_context_hook_defers_digest_over_call_budget(self):
+        compiled = self.ws.path("compiled")
+        os.makedirs(compiled)
+        for repo, char in (("repo-a", "A"), ("repo-b", "B")):
+            with open(os.path.join(compiled, f"repo-{repo}.md"), "w") as f:
+                f.write(f"## {repo}\n" + char * 6000)
+        event = {"hook_event_name": "UserPromptSubmit",
+                 "session_id": f"budget-{os.getpid()}-{id(self)}", "prompt": "Revisar repo-a y repo-b"}
+        first = self.ws.run("context_hook.py", stdin=json.dumps(event), check=0)
+        self.assertIn("repo-a", first.stdout)
+        self.assertNotIn("repo-b", first.stdout)
+        second = self.ws.run("context_hook.py", stdin=json.dumps(event), check=0)
+        self.assertIn("repo-b", second.stdout)
+        self.assertEqual(self.ws.run("context_hook.py", stdin=json.dumps(event), check=0).stdout, "")
+
     def test_context_budget_is_strict(self):
         for i in range(30):
             ep = self.experience(context=f"contexto largo número {i} " + "detalle " * 40)

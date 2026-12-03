@@ -25,6 +25,10 @@ ROOT = os.environ.get("CLAUDE_PROJECT_DIR") or os.path.dirname(os.path.dirname(o
 MEM = os.path.join(ROOT, "memory")
 MAX_NOTE = 220  # chars per free-text note — the digest must stay small, it loads every session
 CONSOLIDATE_EVERY_DAYS = 14
+# These rules are already loaded verbatim or equivalently via CLAUDE.md's
+# "Reglas transversales" (Codex reads it explicitly through AGENTS.md).
+# Keep IDs in the digest so correction_miner can still recognize injection.
+IN_CLAUDE_MD = {"MSOF-584-r1", "SESSION-2026-11-12-r2", "SESSION-2026-11-13-r3"}
 
 
 def hook_input():
@@ -54,6 +58,8 @@ def side_effects(inp):
         import context_hook
         if inp.get("source") in (None, "startup", "clear", "compact"):
             context_hook.reset_state(inp.get("session_id"))
+            import context_guard
+            context_guard.reset_state(inp.get("session_id"))
     except Exception:
         pass
     try:
@@ -152,7 +158,12 @@ def main():
     if strong:
         out.append("Reglas universales activas (confidence ≥ 0.8, de memory/global_rules.json):")
         # Con id: correction_miner.py cuenta en qué sesiones se inyectó cada regla y si igual hubo corrección.
-        out += [f"- [{r.get('id')} · {r.get('confidence', 0):.2f}] {clip(r.get('rule', ''))}" for r in strong]
+        out += [
+            f"- [{r.get('id')}] Ya en CLAUDE.md (Reglas transversales)."
+            if r.get("id") in IN_CLAUDE_MD else
+            f"- [{r.get('id')} · {r.get('confidence', 0):.2f}] {clip(r.get('rule', ''))}"
+            for r in strong
+        ]
     rest = len(active_universal) - len(strong)
     out.append(
         "Memoria por repo/cliente: se inyecta sola la primera vez que la sesión toca projects/<repo> o "

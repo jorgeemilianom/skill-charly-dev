@@ -1,6 +1,6 @@
 ---
 name: m-dev-resume
-description: "Reconstructs full development context for a ticket already in progress — reads commits, diffs, and PR state across every repo, cross-references against ticket requirements, and produces a resume summary plus a standup blurb. Use for 'PROJ-XXX resume'. Delegated to by /m-dev for the 'resume' subcommand."
+description: "Use /m-dev-resume <ticket> to resume in-progress work from branches, commits, PR state, ticket, and saved snapshot."
 allowed-tools: Bash Read
 ---
 
@@ -25,7 +25,7 @@ WS="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 while [ "$WS" != "/" ] && { [ ! -f "$WS/CLAUDE.md" ] || [ ! -f "$WS/config.example.sh" ]; }; do WS="$(dirname "$WS")"; done
 [ -f "$WS/CLAUDE.md" ] || WS="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 source "$WS/scripts/workspace-env.sh"
-uv run $JIRA_SKILL/utility/jira-qa-gather.py --json "<TICKET_ID>" | python3 "$WS/scripts/jira_trim.py"
+python3 "$PROJECTS_CLI" get "<TICKET_ID>"
 
 cat $WS/memory/snapshots/<TICKET_ID>.json 2>/dev/null
 cat $WS/memory/assessments/<TICKET_ID>.json 2>/dev/null
@@ -43,9 +43,8 @@ for REPO in $REPOS; do
 done
 ```
 
-`jira-qa-gather` returns far more than the plain ticket fields — piped through `jira_trim.py` above,
-which already strips the verbose HTML `renderedFields` duplicate and null/wire-noise fields (`self`
-links, `avatarUrls`), roughly halving its size with no information loss. Worth pulling out explicitly:
+`projects.py get` returns the ticket already pruned (no nulls, internal ids or changelog — add `--full`
+for the changelog). Worth pulling out explicitly:
 - `worklog_total_seconds` — real time already logged, useful context for "how far along is this."
 - `issue_links` / `web_links` — may already have the PR linked structurally (see `/m-dev-pr`'s weblink
   step) even if `gh pr list` above doesn't find it (e.g. PR from a fork, or repo detection missed it).

@@ -13,7 +13,7 @@ llega vía el `AGENTS.md` raíz.
    `CLAUDE.local.md` si existe (Codex no resuelve el import `@CLAUDE.local.md`).
 3. Correr `python3 scripts/session_context.py` y tomar su salida como contexto (en Claude lo hace el
    hook `SessionStart`; Codex no ejecuta los hooks de `.claude/settings.json`).
-4. Leer `config.sh` para la identidad de proyecto/repos de Jira de este workspace (project key, repos, ramas base).
+4. Leer `config.sh` para la identidad de proyecto/repos de este workspace (project key, repos, ramas base).
 5. Si se está trabajando dentro de la subcarpeta de un repo, leer el `AGENTS.md` y/o `CLAUDE.md` local de ese repo.
 6. Leer memoria específica de la tarea solo cuando la tarea toca esa área.
 
@@ -48,13 +48,23 @@ tiene un único camino de escritura y uno de lectura:
 | `memory_compile.py` | Regenera `memory/compiled/{repo,client}-<nombre>.md` y `universal.md` tras cada escritura. Derivado: no editar. |
 | `context_hook.py` | Hooks `UserPromptSubmit`/`PostToolUse` de Claude: inyecta el digest compilado la primera vez que la sesión toca `projects/<repo>`/`worktrees/<repo>-…` o nombra un cliente. |
 | `evidence.py` | Colector de evidencia (cron nocturno vía `nightly_learning.sh`): PRs, CI, retrabajo y reverts por ticket → `memory/evidence/`; evalúa solo las predicciones con tag `check:pr-clean`/`check:ci-green`/`check:no-revert`; calibración por tag (`calibration`), que el digest de arranque muestra cuando está sesgada. |
+| `notify.sh` / `notify.py` | Avisos del harness por el canal configurado en `config.sh`. En esta instalación `evolution-direct` manda los avisos normales al grupo; las pruebas se envían al número personal con `--test-personal`. Para mensajes custom: `scripts/notify.sh --project Nombre --status success --message 'Texto'`; `--dry-run` permite revisar el payload. Los agentes pueden proponer o preparar avisos, pero enviar un mensaje externo requiere autorización del usuario salvo que ya esté incluida en la tarea. |
+| `daily_summary.py` | Resume el chequeo de backups, el aprendizaje nocturno y la última corrida de infra. Sin flags imprime el resumen; `--send` lo envía por `notify.sh`. |
 | `correction_miner.py` | Correcciones del usuario en transcripts de Claude y Codex (hook `SessionEnd` + cron) → `memory/corrections/inbox.jsonl` (se procesa en `/m-memory consolidate`; `list`/`mark`); efectividad de reglas en `memory/evidence/rule_stats.json` (inyectada vs. corregida igual). |
-| `context_guard.py` | Hook `UserPromptSubmit`: al cruzar 120k/180k/250k tokens de contexto avisa y pide proponer checkpoint + `/clear` (o `/compact`). La relectura del historial es ~70% del costo. |
+| `session_reflect.py` | Tres corridas diarias (09:00, 15:00 y 21:00 ART) que leen sesiones de Claude y Codex de forma incremental, verifican evidencia literal y guardan aprendizajes candidatos en `memory/reflections/`. Ver `docs/session-reflection.md`. |
+| `context_guard.py` | Hook `UserPromptSubmit`: a 70k tokens prepara un corte; desde 110k pide guardar un checkpoint local del ticket antes de continuar y cortar en una pausa natural (`/clear` + `/m-dev-resume`, o `/compact` sin ticket). Reavisa a 140k y después cada 50k. El aviso se reinicia tras `/clear` o `/compact`. Red de seguridad de `CLAUDE_CODE_AUTO_COMPACT_WINDOW=160000` (`.claude/settings.json`). La relectura del historial es ~70% del costo. |
 | `image_shrink.py` | Hook `PreToolUse` (Read): capturas png/jpg/webp de más de 250 KB se leen reducidas a ≤1280 px (Pillow vía `uv`). Original: `DISABLE_IMAGE_SHRINK=1`. |
+| `tool_output.py` | Ejecuta comandos ruidosos con un límite de salida, conserva inicio/final/diagnósticos y propaga el exit code (`python3 scripts/tool_output.py --max-chars 12000 -- <comando>`). Si falta un detalle, repetir solo el comando específico con más límite. No usar sobre JSON que se deba parsear. |
+| `code_slice.py` | Después de `rg -n`, muestra solo un rango numerado de código (`python3 scripts/code_slice.py <path> --line N --radius 25`), con límite de caracteres; rechaza archivos de credenciales y `.env`. |
+| `token_report.py` | Resume uso por sesión, modelo, caché, thinking y ticket desde transcripts locales, deduplicando requests sin imprimir conversaciones. `--tickets` solo atribuye requests a un ticket si el prompt del usuario nombra un único `MSOF-…`; informa el resto como sin atribuir. `--compare 2026-11-20T21:48:12Z` usa la línea base anterior. |
+| `context_inventory.py` | Auditoría read-only de bytes de instrucciones, descripciones de skills y nombres de MCP/plugins configurados, sin imprimir valores ni credenciales. Para contexto vivo, usar `/context all` en Claude Code. |
 | `session_context.py` | Hook `SessionStart`: digest de perfil + reglas universales ≥ 0.8, digest del repo del `cwd`, avisos (archivo corrupto, consolidación vencida), backup diario. |
 | `cognition_model.py` / `cognition.py` | Estado propio del agente (`memory/cognition.json`): esquema y operaciones (`memory_store.py cognitive <op>`, JSON por stdin) / lectura (`status`, `context`, `recall`, `metrics`, `tick`). Ver "Protocolo cognitivo" abajo y `docs/cognition.md`. |
 | `self_model.py` | Puntos ciegos recurrentes: `--refresh` los guarda en `cognition.json`; `self_model.py <memdir>` sigue siendo la consulta histórica. |
-| `delegate.py` | Delegación entre agentes (`/m-delegate`): corre Codex o Claude sin interacción en un worktree propio, con contrato y schema de respuesta; `run`/`followup`/`show`/`review`/`stats`/`cleanup`. Logs en `memory/delegations/`. |
+| `delegate.py` | Delegación entre agentes (`/m-delegate`): corre Codex o Claude sin interacción en un worktree propio, con contrato y schema de respuesta; `--context` transmite un handoff explícito de decisiones y restricciones de la sesión (también en `followup`); `run`/`followup`/`show`/`review`/`stats`/`cleanup`. Logs en `memory/delegations/`. |
+| `orchestrate.py` | Divide una tarea larga en subtareas y las reparte entre Codex y Claude en paralelo (`/m-delegate` → "Tareas largas"): valida el plan (≤30 min por subtarea, alcances disjuntos, reparto balanceado), corre cada una con `delegate.py`, reintenta con el otro agente ante fallas, integra en `orch/<id>`, valida y pide revisión cruzada. `check`/`run`/`status`/`resume`/`review`. Logs en `memory/orchestrations/`. |
+| `model_policy.py` | Niveles de modelo por agente (`light`/`standard`/`heavy`) y elección del más barato que alcanza según tipo, tamaño, validación, riesgo e historial; lo usan `delegate.py --tier`, `route_task.py` y `orchestrate.py` (que sube de nivel ante un resultado insuficiente). Override en `scripts/local/model_tiers.json`. |
+| `route_task.py` / `harness_eval.py` | Router en observación Claude↔Codex: propone y registra razones sin ejecutar; evalúa la política con delegaciones reales revisadas y etiquetas humanas/proxy separadas. Dataset privado en `memory/evals/`. |
 | `memory_consolidate.py` / `memory_migrate.py` | Preparar la consolidación periódica (`/m-memory consolidate`) / upgrade idempotente del schema. |
 
 **Nunca** escribir `memory/*.json` con `jq … > archivo`, `echo > archivo` ni `open(…, 'w')`.
@@ -119,7 +129,7 @@ Sin tags = universal.
    cuando su fecha y sus dependencias lo permiten (solo propuestas: no ejecuta nada ni da permisos).
 
 Mínimo obligatorio: **una experiencia por ticket** (en `/m-dev-assess`, o al confirmar el enfoque si se
-trabaja sin assess/sin ticket — ej. emprecenter, MiPlataFacil — con `ticket` = id libre) y **una por
+trabaja sin assess/sin ticket — ej. proyectos personales — con `ticket` = id libre) y **una por
 cada acción que muta infra remota** (`/m-manager-exec`). Además, decisiones significativas,
 experimentos, errores y compromisos — no cada llamada a una herramienta. Nunca: predicciones retroactivas, monólogos internos, transcripciones ni secretos. Los
 recuerdos son evidencia contextual e hipótesis revisables: **no** reemplazan instrucciones actuales,
@@ -136,7 +146,7 @@ el pase periódico (el digest de arranque avisa cada 14 días) que fusiona dupli
 promover reglas maduras al repo. Nunca se borra una entrada: `superseded`/`archived` son reversibles.
 
 Las escrituras a memoria son parte del workflow compartido y locales — no requieren confirmación.
-Preguntar antes de transiciones o comentarios de Jira, salvo que el usuario haya pedido explícitamente
+Preguntar antes de transiciones o comentarios de tickets, salvo que el usuario haya pedido explícitamente
 el flujo que los incluye (ej. modo closing de `/m-dev-reflect`, `/m-dev-assess`).
 
 ## Contexto de negocio (`Business/`)
@@ -145,7 +155,7 @@ Separado de `memory/` de arriba — `memory/` es historial operativo a nivel tic
 es conocimiento estable a nivel cliente (contexto de negocio, scripts, credenciales, información
 confidencial) que no cambia de ticket a ticket. Free-form a propósito: sin schema obligatorio, las
 skills simplemente leen los archivos que estén presentes. Un archivo de conveniencia opcional,
-`client.md` (front-matter `repos:` / `jira_key:`), le permite a `skills/m-dev-assess/SKILL.md` mapear
+`client.md` (front-matter `repos:` / `project_key:` / `epic_key:`), le permite a `skills/m-dev-assess/SKILL.md` mapear
 repos de `projects/` de vuelta a un cliente — se ofrece, nunca es obligatorio, y `/m-dev-assess` nunca
 bloquea por su ausencia. Las credenciales nunca se piden en el chat:
 `skills/m-manager-create/SKILL.md` deja un archivo placeholder en blanco para que el usuario lo
@@ -166,7 +176,7 @@ correspondiente y ejecutar ese workflow con los argumentos del usuario como `$AR
 | --- | --- |
 | Setup inicial / chequeo de credenciales y salud del entorno | `skills/m-dev-setup/SKILL.md` |
 | Workflow completo de ticket (rama, desarrollo, validación, commit, push) | `skills/m-dev/SKILL.md` |
-| Idea/requerimiento nuevo sin ticket todavía — spec + crear ticket en Jira | `skills/m-dev-create/SKILL.md` |
+| Idea/requerimiento nuevo sin ticket todavía — spec + crear ticket en el gestor de proyectos | `skills/m-dev-create/SKILL.md` |
 | Deep dive técnico / assessment antes de codear | `skills/m-dev-assess/SKILL.md` |
 | Crear un PR o manejar comentarios de revisión | `skills/m-dev-pr/SKILL.md` |
 | Snapshot / reflexión de cierre, persistir aprendizajes | `skills/m-dev-reflect/SKILL.md` |
@@ -181,16 +191,33 @@ correspondiente y ejecutar ese workflow con los argumentos del usuario como `$AR
 | Digest consolidado dev+clientes (fusión de m-dev-status + m-manager-status) | `skills/m-manager-digest/SKILL.md` |
 | Ejecutar una tarea en la infraestructura remota de un cliente (SSH/VPS), sin repo local | `skills/m-manager-exec/SKILL.md` |
 | Mantenimiento de la infra registrada: auditoría de logs/accesos/anomalías/vulnerabilidades/backups, fixes con OK, cron de relevamiento | `skills/m-infra-clean/SKILL.md` |
+| Consultar o gestionar campañas, métricas y presupuestos de Meta Ads por proyecto | `skills/m-ads/SKILL.md` |
+| Consultar o gestionar publicaciones, mensajes, comentarios y estadísticas orgánicas de Facebook e Instagram | `skills/m-social/SKILL.md` |
 | Delegar una subtarea acotada y verificable a otro agente (Claude → Codex, o Codex → Claude con `--agent claude`) | `skills/m-delegate/SKILL.md` |
+| Dividir una tarea larga y repartirla entre Codex y Claude en paralelo | `skills/m-delegate/SKILL.md` → "Tareas largas" (`scripts/orchestrate.py`) |
 | Estado, consulta, backup/restore y consolidación periódica de la memoria del harness | `skills/m-memory/SKILL.md` |
+| Diseñar, criticar, auditar o pulir una interfaz web o móvil; detectar patrones visuales deficientes | `skills/impeccable/SKILL.md` |
+| Construir o rediseñar un sitio/landing de empresa con calidad de producción (copy, fotos reales, motion, gate en navegador) | `skills/design-taste-frontend/SKILL.md` |
+| Investigar un bug, test que falla o comportamiento inesperado antes de proponer un fix (causa raíz primero) | `skills/systematic-debugging/SKILL.md` |
+| Procesar comentarios de revisión de un PR propio: verificar cada uno contra el código antes de aplicarlo o rebatirlo (lo usa `/m-dev-pr review`) | `skills/receiving-code-review/SKILL.md` |
+| Evaluar o ejecutar la actualización de versión de una tienda PrestaShop con el módulo autoupgrade (backup, checks, go/no-go) | `skills/prestashop-update/SKILL.md` |
 | Conversar un requerimiento de cliente / listar clientes conocidos / rutear a cualquiera de las anteriores | `skills/m-manager/SKILL.md` |
+
+Impeccable es una skill de terceros fijada en `skills/impeccable/UPSTREAM.md`. Al usarla para un producto, ejecutar su launcher desde el repo del frontend afectado para que `PRODUCT.md`, `DESIGN.md` y los scans pertenezcan a ese producto, no a la raíz del harness. Claude la descubre en `.claude/skills/`; Codex puede usar `.agents/skills/` o esta tabla. El detector automático se integra en `.claude/settings.json` y `.codex/hooks.json`.
+
+tasteskill (`design-taste-frontend`) es otra skill de terceros, fijada en `skills/design-taste-frontend/UPSTREAM.md`. Complementa a Impeccable: Impeccable critica y pule UI existente; tasteskill construye sitios de empresa completos y los valida con su `gate.mjs` (hook Stop propio de la skill, solo activo mientras se usa). Ejecutarla desde el repo del frontend afectado; necesita Node 22+ y Chrome/Chromium (`CHROME_PATH`).
+
+**Sumar o actualizar skills de terceros.** Buscar candidatas con `npx skills find <tema>` (no instala nada; desconfiar de los forks/clones con muchas instalaciones y preferir el repo del autor original). Nunca instalar ni actualizar skills del harness con `npx skills add`/`update`: copian código sin revisión y fuera de este esquema. Usar `scripts/skill_vendor.py`:
+`review <owner/repo> [--skill N]` (reporte: licencia, tamaño, hooks, scripts, patrones riesgosos, hosts) → leer `SKILL.md` y los scripts marcados → `add … --yes` (copia en `skills/<name>/`, `UPSTREAM.md` con el commit, symlinks en los 4 directorios de agentes) → sumar fila en README y en esta tabla, y un test. `check` dice qué skills vendorizadas tienen commit nuevo; `update <name>` muestra el diff y la revisión, y solo reemplaza con `--yes`. Pedir OK al usuario antes de `add`/`update --yes`.
+
+Las skills de terceros conservan su texto original: `systematic-debugging` nombra skills de superpowers que no están instaladas (`test-driven-development`, `verification-before-completion`); ignorar esas referencias. `prestashop-update` corre sobre tiendas en producción: sus GATE se suman a la regla de pedir OK antes de operaciones destructivas o de prod.
 
 `skills/m-dev/SKILL.md` es el orquestador: cuando un pedido no matchea claramente ninguna de las otras
 filas, empezar ahí — rutea al resto vía su propia tabla de dispatch (incluyendo un chequeo de
 precondiciones que rutea a `skills/m-dev-setup/SKILL.md` cuando faltan credenciales/config).
 
 `skills/m-manager/SKILL.md` es un orquestador separado para pedidos de capa de negocio — nunca crea o
-edita código, tickets de Jira, o PRs por sí mismo, pero su Fase 2 (intake de requerimiento) puede
+edita código, tickets, o PRs por sí mismo, pero su Fase 2 (intake de requerimiento) puede
 delegar un requerimiento de cliente hacia afuera: a `skills/m-dev/SKILL.md` (que rutea a
 `m-dev-create` para crear el ticket) cuando necesita desarrollo local, o a
 `skills/m-manager-exec/SKILL.md` cuando necesita ejecución en la infraestructura remota propia del
@@ -239,38 +266,27 @@ conservar, escribilo ahí y registralo en el manifest. Convención completa:
     corre — ver "Cómo llega la memoria a cada sesión" arriba para el equivalente manual.
 
 Preservar cada gate de seguridad escrito en los archivos de skills: preguntar antes de operaciones
-destructivas, antes de pushes, antes de transiciones/comentarios de Jira, y antes de cualquier otro
+destructivas, antes de pushes, antes de transiciones/comentarios de tickets, y antes de cualquier otro
 cambio de estado externo — salvo que el usuario ya lo haya autorizado en la conversación actual.
 
-## Jira
+## Gestor de proyectos (backoffice)
 
-Usar los scripts en vez de duplicar credenciales de Jira:
+Los tickets viven en el módulo `m_projects` del backoffice CloudHubCorp, expuesto por MCP
+(`PROJECTS_MCP_URL` en `config.sh`). Usar siempre el CLI `scripts/projects.py` (`$PROJECTS_CLI` tras
+`source scripts/workspace-env.sh`); su salida ya viene recortada, no hace falta trim:
 
-`uv run <JIRA_SCRIPTS de config.sh, o scripts/jira-communication/scripts si no está seteado>/<core|workflow>/<script>.py <comando> ...`
+- `projects.py check` — valida endpoint y API key.
+- `projects.py get <KEY>` — ticket con comentarios, labels y transiciones (`--full` suma el changelog).
+- `projects.py search [--parent EPIC] [--state X] [--category todo|in_progress|done] [--text T] [--sprint active] [--json]`
+- `projects.py create --summary "..." --type task --parent <EPIC> --description-file f.md [--dry-run]`
+- `projects.py update <KEY> [--add-labels x] [--description-file f.md] [--dry-run]`
+- `projects.py transitions <KEY>` / `projects.py transition <KEY> "<estado>"`
+- `projects.py comment <KEY> --body "..."` / `weblink <KEY> <URL> --title "..."` / `worklog <KEY> <min>`
+- `projects.py sprints --status active`, `projects.py url <KEY>`, `projects.py tool <name> --args '<json>'`
 
-Comandos comunes — `--json` es una opción top-level y debe ir **antes** del subcomando
-(`jira-issue.py --json get <KEY>`, no `get <KEY> --json`) o el CLI lo rechaza:
-
-- `core/jira-issue.py --json get <ISSUE_KEY>`
-- `core/jira-search.py --json query "<JQL>"`
-- `utility/jira-qa-gather.py --json <ISSUE_KEY>` — agregación en una sola llamada (comentarios,
-  worklog, links estructurados, URLs de PR/commit extraídas de la prosa, tickets hermanos) en vez de
-  varias llamadas separadas; preferir esto sobre `jira-issue.py get` cuando hace falta más que los
-  campos básicos.
-- `workflow/jira-comment.py add <ISSUE_KEY> "<texto>"`
-- `workflow/jira-transition.py do <ISSUE_KEY> "<transition>"`
-- `workflow/jira-create.py issue <PROJECT_KEY> "<summary>" -t <type> -d "<description>" --parent <EPIC_KEY>`
-
-**Redirigir cualquier salida `--json` a través de `scripts/jira_trim.py`** antes de que entre al
-contexto — `uv run ... | python3 "$WS/scripts/jira_trim.py"`. Las respuestas crudas de la API de Jira
-son 30-50% campos null, links `self`, y (para `qa-gather`) una copia HTML duplicada de cada campo; el
-trim quita todo eso sin pérdida de información. Cada call site `--json` en las skills `m-dev-*` ya
-hace esto — hacer lo mismo para cualquier caso nuevo.
-
-Base URL y project key de Jira: ver `config.sh` (`JIRA_BASE_URL`, `PROJECT_KEY`). Si las credenciales
-de Jira todavía no están configuradas (falta `~/.env.jira`), correr `skills/m-dev-setup/SKILL.md`
-primero — necesita una terminal real, no este agente, ya que el prompt del token no se puede
-automatizar.
+Descripciones y comentarios en Markdown. Exit 0 ok, 1 error de la tool, 2 config faltante. La API key
+se genera en el backoffice (Admin → MCP) y se guarda a mano en `~/.env.projects`
+(`PROJECTS_MCP_KEY=...`, chmod 600) — nunca por el chat; si falta, `skills/m-dev-setup/SKILL.md` lo indica.
 
 ## Reglas de trabajo del workspace
 

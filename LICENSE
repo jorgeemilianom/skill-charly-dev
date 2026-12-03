@@ -19,8 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-`scripts/jira-communication/` is vendored third-party code under its own license —
-see `scripts/jira-communication/LICENSE-MIT` and `scripts/jira-communication/LICENSE-CC-BY-SA-4.0`.

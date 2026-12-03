@@ -1,6 +1,6 @@
 ---
 name: m-manager-status
-description: "Read-only client status/catch-up digest, no side effects. Combines Business/<cliente> context with linked Jira/repo activity (from client.md's manifest, if present) into a summary, then proactively surfaces risks/opportunities and opens the floor for discussion. Use for 'manager <cliente> status' (single client) or 'manager status' (all known clients). Delegated to by /m-manager for the 'status' subcommand."
+description: "Use /m-manager-status for a read-only client catch-up from Business/<cliente>, linked tickets, and repo activity."
 allowed-tools: Bash Read
 ---
 
@@ -48,7 +48,7 @@ The `cognition.py` block is the agent's continuity with this client — open goa
 pending predictions, evaluated experiences. Surface open commitments under "Propuestas"; a goal whose
 next action no longer fits the client's current state is itself worth flagging.
 
-### Step 2 — Pull linked dev/Jira state (only if `client.md` has a manifest)
+### Step 2 — Pull linked dev/ticket state (only if `client.md` has a manifest)
 
 If `client.md` has `repos:`, check each mapped repo for recent activity:
 ```bash
@@ -60,13 +60,13 @@ for REPO in <repos from client.md>; do
 done
 ```
 
-If `client.md` has `jira_key` or `jira_epic`, query open work:
+If `client.md` has `project_key` or `epic_key`, query open work:
 ```bash
-JIRA_SKILL="${JIRA_SCRIPTS:-$WS/scripts/jira-communication/scripts}"
-uv run $JIRA_SKILL/core/jira-search.py --json query "<project = jira_key OR parent = jira_epic, whichever is set> AND statusCategory != Done ORDER BY updated DESC"
+# epic_key set → filter by epic; else only project_key → whole project. Drop done rows (state_category).
+python3 "$PROJECTS_CLI" search <--parent epic_key | --project project_key> --order updated_desc --limit 50
 ```
 
-Skip this step silently if `client.md` has no manifest — not every client has code or Jira tracked in
+Skip this step silently if `client.md` has no manifest — not every client has code or tickets tracked in
 this workspace.
 
 ### Step 3 — Present the digest
@@ -100,12 +100,12 @@ line per client:
 Close with the same advisor framing — if any client's last note is old, or has open tickets with no
 recent movement, flag it as worth a check-in rather than staying silent about it.
 
-### Cross-client reuse detection (only if 2+ clients have Jira tracking)
+### Cross-client reuse detection (only if 2+ clients have ticket tracking)
 
 Several clients already run as modules/bots inside the same internal-platform multi-tenant
 framework (Client A, Client B, Client C) — the same kind of request can
-plausibly come from more than one of them. For each client with `jira_epic` specifically in
-`client.md` — **not** a bare `jira_key` scoped to the whole project (that's the platform itself,
+plausibly come from more than one of them. For each client with `epic_key` specifically in
+`client.md` — **not** a bare `project_key` scoped to the whole project (that's the platform itself,
 comparing "everything" against everything else isn't a meaningful signal) — pull a handful of recent
 ticket summaries and check for overlap across *different* clients:
 
@@ -114,19 +114,16 @@ python3 -c "
 import json, subprocess, os
 
 WS = os.environ['WS']
-JIRA_SKILL = os.environ['JIRA_SKILL']
-clients = <dict of {cliente: jira_key or 'parent = ' + jira_epic}, built from each client.md read above>
+clients = <dict of {cliente: ['--parent', epic_key]}, built from each client.md read above>
 
 result = {}
-for cliente, jql_scope in clients.items():
+for cliente, scope in clients.items():
     out = subprocess.run(
-        ['uv', 'run', f'{JIRA_SKILL}/core/jira-search.py', '--json', 'query',
-         f'{jql_scope} ORDER BY updated DESC', '--max-results', '10', '--fields', 'summary'],
+        ['python3', f'{WS}/scripts/projects.py', 'search', *scope, '--order', 'updated_desc', '--limit', '10', '--json'],
         capture_output=True, text=True
     ).stdout
     try:
-        issues = json.loads(out)
-        result[cliente] = [i['fields']['summary'] for i in issues if i.get('fields', {}).get('summary')]
+        result[cliente] = [i['summary'] for i in json.loads(out).get('issues', []) if i.get('summary')]
     except Exception:
         result[cliente] = []
 

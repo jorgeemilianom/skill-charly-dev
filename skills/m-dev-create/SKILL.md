@@ -1,6 +1,6 @@
 ---
 name: m-dev-create
-description: "Collaboratively defines a brand-new ticket from a freeform idea or requirement: discusses scope with the user, drafts a structured spec, resolves the epic (using a cached epic list so it's never re-learned from scratch), and files the Jira ticket. Use when the user describes a new feature/bug/idea that has no ticket ID yet, or explicitly asks to create a ticket. Delegated to by /m-dev when no ticket ID is found in the request."
+description: "Use /m-dev-create for a new idea without a ticket: define scope and spec with the user, find the epic, and create the ticket in the backoffice tracker."
 allowed-tools: Bash Read Write
 ---
 
@@ -9,7 +9,7 @@ allowed-tools: Bash Read Write
 > CUSTOMIZE: repo names (`backend-api`, `frontend-app`, `internal-platform`) below are illustrative —
 > replace them with your own repos throughout this file.
 
-Turn this idea into a filed Jira ticket: **$ARGUMENTS**
+Turn this idea into a filed ticket (backoffice tracker, `m_projects`): **$ARGUMENTS**
 
 `$ARGUMENTS` is a freeform description — there is no ticket ID yet, that's what this skill produces.
 
@@ -22,16 +22,16 @@ Turn this idea into a filed Jira ticket: **$ARGUMENTS**
 `m-dev-create` is a common **first entry point** into a fresh clone — a freeform idea routes here directly
 without going through `/m-dev`'s own precondition check first (Claude can match this skill straight from
 its description; Codex resolves it the same way via `agent-context.md`). Run the same cheap check `/m-dev`
-does before diving into a multi-step conversation that would otherwise fail deep in, at the Jira step:
+does before diving into a multi-step conversation that would otherwise fail deep in, at the ticket-creation step:
 
 ```bash
 WS="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 while [ "$WS" != "/" ] && { [ ! -f "$WS/CLAUDE.md" ] || [ ! -f "$WS/config.example.sh" ]; }; do WS="$(dirname "$WS")"; done
 [ -f "$WS/CLAUDE.md" ] || WS="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-[ -f "$WS/config.sh" ] && { [ -f ~/.env.jira ] || [ -f ~/.jira/profiles.json ]; } && echo OK || echo MISSING
+[ -f "$WS/config.sh" ] && python3 "$WS/scripts/projects.py" check >/dev/null 2>&1 && echo OK || echo MISSING
 ```
 
-If `MISSING`: "Faltan prerequisitos antes de crear el ticket (config o credenciales de Jira). ¿Corro
+If `MISSING`: "Faltan prerequisitos antes de crear el ticket (config o API key MCP del backoffice). ¿Corro
 `/m-dev-setup` para revisar qué falta?" If confirmed, invoke `/m-dev-setup`, then resume with the original
 `$ARGUMENTS` once it reports OK. (`gh auth` isn't required here — this skill doesn't touch GitHub — so
 it's not part of this check, unlike `/m-dev`'s.)
@@ -54,24 +54,23 @@ Don't proceed to drafting until this is clear enough to write a real spec — as
 
 ## Step 2 — Draft the spec together
 
-Write the description directly in Jira wiki markup (see the `jira-syntax` skill for syntax — this is a
-structured description, not a plain-text comment):
+Write the description in Markdown (the backoffice tracker stores and renders Markdown):
 
 ```
-h2. Resumen
+## Resumen
 <one paragraph: what this is and why>
 
-h3. Problema / Motivación
+### Problema / Motivación
 <what's broken or missing today>
 
-h3. Alcance
+### Alcance
 <affected repo(s), what changes>
 
-h3. Criterios de aceptación
-* <criterion>
-* <criterion>
+### Criterios de aceptación
+- <criterion>
+- <criterion>
 
-h3. Fuera de alcance
+### Fuera de alcance
 <omit this section entirely if there's nothing to exclude>
 ```
 
@@ -91,11 +90,11 @@ cat $WS/memory/epics.json 2>/dev/null
 If it exists, show the cached epics for `PROJECT_KEY` (from `config.sh`) and ask the user to pick one
 (or "ninguna").
 
-If it's missing, or the user wants a refreshed list, or none of the cached epics fit, query Jira and
+If it's missing, or the user wants a refreshed list, or none of the cached epics fit, query the tracker and
 rewrite the cache:
 ```bash
 source "$WS/scripts/workspace-env.sh"
-uv run $JIRA_SKILL/core/jira-search.py --json query "project = $PROJECT_KEY AND issuetype = Epic ORDER BY created DESC"
+python3 "$PROJECTS_CLI" search --type epic --order created_desc --limit 200
 ```
 
 Write it with `python3 $WS/scripts/memory_store.py write epics.json < <file>` (atomic, locked) — never
@@ -114,28 +113,23 @@ projects can share the file:
 ## Step 4 — Confirm before creating
 
 Show the final summary — type, project, summary, epic, full description — and get explicit
-confirmation before touching Jira.
+confirmation before touching the tracker.
 
 ## Step 5 — Create the ticket
 
-**Do not use `--parent <EPIC_KEY>` directly** — verified against `PROJECT_KEY` (team-managed
-project): `--parent` forces the issue type down to the project's subtask type regardless of `-t`,
-turning the new issue into a subtask of the epic instead of a top-level Story/Task/Bug linked to it.
-Use `--fields-json` instead, which preserves the requested type:
+Save the approved description to a temp file (avoids quoting problems), dry-run, then create.
+`--parent` links the new Story/Task/Bug to the epic and keeps its type:
 
 ```bash
 WS="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 while [ "$WS" != "/" ] && { [ ! -f "$WS/CLAUDE.md" ] || [ ! -f "$WS/config.example.sh" ]; }; do WS="$(dirname "$WS")"; done
 [ -f "$WS/CLAUDE.md" ] || WS="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 source "$WS/scripts/workspace-env.sh"
-uv run $JIRA_SKILL/workflow/jira-create.py issue $PROJECT_KEY "<summary>" -t <type> -d "<description>" --fields-json '{"parent": {"key": "<EPIC_KEY>"}}' --dry-run
-uv run $JIRA_SKILL/workflow/jira-create.py issue $PROJECT_KEY "<summary>" -t <type> -d "<description>" --fields-json '{"parent": {"key": "<EPIC_KEY>"}}'
+python3 "$PROJECTS_CLI" create --summary "<summary>" --type <story|task|bug> --parent <EPIC_KEY> --description-file <desc.md> --dry-run
+python3 "$PROJECTS_CLI" create --summary "<summary>" --type <story|task|bug> --parent <EPIC_KEY> --description-file <desc.md>
 ```
 
-If a future Jira project configured through this template is company-managed instead of team-managed,
-the epic-link field is different (classic "Epic Link" custom field, not `parent`) — check an existing
-epic-linked issue with `jira-issue.py --json get <KEY>` and look for either `fields.parent` or a
-`customfield_*` holding the epic key before assuming `parent` works there too.
+The output is `Creado <KEY> · <url>`. Optional: `--priority`, `--assignee me`, `--labels`, `--sprint active`.
 
 ## Step 6 — Report and offer to continue
 

@@ -59,7 +59,7 @@ profile['last_updated'] = datetime.datetime.utcnow().isoformat() + 'Z'
 
 Infer and update each category from observable evidence in this cycle:
 
-**Communication** — infer from commit messages, PR title/body, and Jira ticket text:
+**Communication** — infer from commit messages, PR title/body, and ticket text:
 - If messages are short and imperative → `verbosity: concise`
 - If messages are long with context → `verbosity: verbose`
 - Collect recurring phrases from commit subjects (e.g., "agrego", "refactor", "fix") → append to `notable_phrases` if not present
