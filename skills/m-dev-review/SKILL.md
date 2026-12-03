@@ -1,6 +1,6 @@
 ---
 name: m-dev-review
-description: "Reviews a teammate's GitHub pull request against this workspace's architecture and conventions, then optionally posts the review to GitHub. Use when the user asks to review a PR URL, invokes 'review <PR URL>', or wants a code review of someone else's changes (not their own PR). Delegated to by /m-dev when the argument starts with 'review '."
+description: "Use /m-dev-review or review <PR URL> for a teammate PR review against repo rules; optionally post the review after authorization."
 allowed-tools: Bash Read Write
 ---
 
@@ -77,7 +77,7 @@ patterns not already covered by `CLAUDE.md`.
 **Non-blocking** (improvements/style):
 
 - Debug output left in: `fmt.Println`, `console.log`, `var_dump`, `dd()`
-- TODO/FIXME without a linked Jira issue
+- TODO/FIXME without a linked ticket
 - Magic strings or numbers that belong in named constants
 - Comments explaining WHAT code does (vs. non-obvious WHY/invariant/workaround)
 - Commit message not matching `<TICKET_ID> | <description>` format

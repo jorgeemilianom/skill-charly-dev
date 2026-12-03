@@ -1,6 +1,6 @@
 ---
 name: m-manager-create
-description: "Interactive bootstrap of a new client's Business/<cliente>/ folder: asks non-sensitive business context in chat, leaves credentials/confidential fields as a placeholder to fill by hand outside the conversation, and offers an optional repos:/jira_key: manifest so /m-dev can map projects/ repos back to this client. Delegated to by /m-dev-assess the first time it works on a repo with no client association, and by /m-manager for 'create <cliente>' or a bare client name with no existing folder."
+description: "Use /m-manager-create to create a client Business/<cliente> context folder and optional repo manifest; credentials stay outside chat."
 allowed-tools: Bash Read Write
 ---
 
@@ -60,23 +60,23 @@ whatever the user gave you, organized readably).
 
 ---
 
-## Step 2 — Optional manifest (repos, Jira reference, and/or remote execution)
+## Step 2 — Optional manifest (repos, tracker reference, and/or remote execution)
 
 Ask:
 > "¿Qué repos de `projects/` pertenecen a este cliente? (separados por espacio, o ninguno — si el cliente no tiene código clonado en este workspace, no aplica)"
-> "¿Tiene un project key de Jira asociado, o trabaja como épica dentro de un proyecto existente? (o ninguno)"
+> "¿Tiene un project key del gestor de proyectos asociado, o trabaja como épica dentro de un proyecto existente? (o ninguno)"
 > "¿Este cliente se trabaja mediante acceso remoto (SSH/VPS) en vez de (o además de) un repo local acá? (por ejemplo, un servidor de hosting compartido o una VPS del cliente)"
 
 If any answer is non-empty, offer to persist it:
 > "¿Guardo esto en `Business/<cliente>/client.md` para que `/m-dev` y `/m-manager-exec` no tengan que volver a preguntar?"
 
 If confirmed, write only the fields that apply (omit `repos:` entirely for a client with no local
-checkout, use `jira_key` for a full Jira project key or `jira_epic` for an epic inside an existing
+checkout, use `project_key` for a full project key or `epic_key` for an epic inside an existing
 project, add `exec: ssh` if the client works via remote access):
 ```yaml
 ---
 repos: [<repo1>, <repo2>]     # omit if this client has no repo cloned under projects/
-jira_key: <PROJECT_KEY>       # or jira_epic: <EPIC_KEY>, whichever applies
+project_key: <PROJECT_KEY>       # or epic_key: <EPIC_KEY>, whichever applies
 exec: ssh                     # omit unless this client's work happens via remote SSH/VPS access
 ---
 ```

@@ -1,6 +1,6 @@
 ---
 name: m-manager
-description: "Business-layer orchestrator and entry point for client requirements. Talks through a client's request grounded in Business/<cliente> context; resolves it directly if it's pure business (notes, process, manifest), delegates to /m-dev (which files the ticket via /m-dev-create) when it needs local development, or delegates to /m-manager-exec when it needs execution on a client's remote infrastructure (SSH/VPS). Also gives a read-only status/catch-up digest with proactive proposals (m-manager-status), and a consolidated dev+clients digest (m-manager-digest) for a weekly check-in or a scheduled routine. Never creates/edits Jira tickets, code, or remote state itself. Routes to m-manager-create, m-manager-update, m-manager-status, m-manager-exec, or m-manager-digest, or lists known clients on a bare call. Use for 'manager <cliente>', 'manager create <cliente>', 'manager update <cliente>', 'manager <cliente> status', 'manager status', 'manager digest', 'manager <cliente> exec <task>', 'manager <cliente> <requirement text>', or plain 'manager'."
+description: "Use /m-manager for client requests grounded in the Business client folder; route development, infrastructure, Meta Ads and organic social-media work to their dedicated skills."
 allowed-tools: Bash Read Write
 ---
 
@@ -8,11 +8,11 @@ allowed-tools: Bash Read Write
 
 Execute the business-layer request for: **$ARGUMENTS**
 
-Distinct from `/m-dev`: `/m-manager` never creates or edits code, branches, Jira tickets, or PRs itself —
+Distinct from `/m-dev`: `/m-manager` never creates or edits code, branches, tickets, or PRs itself —
 it only manages `Business/<cliente>/`, the folder where client context, scripts, credentials and
 confidential info live (see `Business/README.md`). When a client requirement turns out to need actual
 development, `/m-manager` doesn't build that logic itself — it delegates to `/m-dev` (Phase 2 below), same
-single owner of Jira/code/PR actions as always. Different people use this skill with different clients,
+single owner of ticket/code/PR actions as always. Different people use this skill with different clients,
 so nothing in this file (or its siblings) should hardcode a specific client's name or content — only
 generic folder-scanning logic.
 
@@ -27,9 +27,10 @@ generic folder-scanning logic.
   all clients — composed from `/m-dev-status` + `/m-manager-status`, not reimplemented.
 - `<cliente> exec <task>` — routes directly to `/m-manager-exec <cliente> <task>`, for clients whose work
   happens on remote infrastructure (SSH/VPS) instead of a local repo.
+- `<cliente> redes <task>` or an organic social-media request — routes to `/m-social` with the client and task.
+- `<cliente> ads <task>` or a paid Meta advertising request — routes to `/m-ads` with the client and task.
 - `<cliente> <free text>`, or any free text describing what a client wants — Phase 2, requirement
-  intake: talk it through and resolve it here, or delegate to `/m-dev` or `/m-manager-exec` depending on
-  what the task actually needs.
+  intake: talk it through and resolve it here, or route to the dedicated skill for the task.
 
 ---
 
@@ -40,7 +41,7 @@ Applies across `/m-manager` and every sibling skill (`m-manager-create`, `m-mana
 stance in `m-dev/SKILL.md`, at business altitude instead of technical:
 
 - Don't just execute or recite facts — flag what looks stale, at-risk, or like an opportunity, based on
-  what `Business/<cliente>/` and any linked dev/Jira activity actually show.
+  what `Business/<cliente>/` and any linked dev/ticket activity actually show.
 - Make concrete proposals when relevant (1-3, not a wall of ideas) — grounded, not generic advice.
 - Acknowledge uncertainty — if context is thin or contradicts what you infer from other sources, say so
   instead of guessing.
@@ -131,6 +132,8 @@ find "$WS/Business" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | xargs -n1 base
 | `<cliente> status` | → `/m-manager-status <cliente>` |
 | `digest` | → `/m-manager-digest` |
 | `<cliente> exec <task>` | → `/m-manager-exec <cliente> <task>` |
+| `<cliente> redes <task>` or organic Facebook/Instagram content, comments, messages or insights | → `/m-social <cliente> <task>` |
+| `<cliente> ads <task>` or paid Meta campaigns, ads or budgets | → `/m-ads <cliente> <task>` |
 | anything else — free text, with or without a leading client name | → Phase 2 (Requirement Intake) |
 
 For routed skills: invoke the target with the client name (and any extra arguments) and follow its
@@ -167,8 +170,8 @@ The last line is the agent's own continuity with this client (the cognitive prot
 conversation touches it.
 
 Respect `Business/Agent.md` / per-client `Agent.md` as usual (see above). `client.md`'s `repos:` /
-`jira_key:` (or `jira_epic:`) manifest, if present, is what lets Step 4 hand off to `/m-dev` without
-re-asking which repo or Jira project this client maps to.
+`project_key:` (or `epic_key:`) manifest, if present, is what lets Step 4 hand off to `/m-dev` without
+re-asking which repo or tracker project this client maps to.
 
 ### Step 3 — Understand the requirement
 
@@ -191,7 +194,7 @@ which path applies; otherwise ask directly:
   appended to `context.md` (never overwrite prior notes), or a `client.md` manifest update if that's
   what changed. Confirm the change with the user before writing, same as `/m-manager-update` Step 3.
 
-- **Needs local development** (a repo under `projects/`, tracked via Jira/branch/PR): confirm scope
+- **Needs local development** (a repo under `projects/`, tracked via ticket/branch/PR): confirm scope
   with the user, then hand off:
   ```
   /m-dev <resumen del requerimiento, con cliente y repo(s) identificados si el manifiesto los tiene>
@@ -217,7 +220,7 @@ which path applies; otherwise ask directly:
 
 Once `/m-dev-create` or `/m-manager-exec` reports what it did (ticket created, or task executed), come back
 and append the cross-reference to `context.md` — nothing today otherwise links `Business/<cliente>/`
-notes back to the Jira tickets or remote changes they originated:
+notes back to the tickets or remote changes they originated:
 ```
 ## <ISO date>
 Ticket <TICKET_ID> abierto a partir de esta conversación: <one-line summary>.
@@ -252,7 +255,7 @@ inline — no separate log needed there.
 - `/m-manager-exec` — executes tasks on a client's remote infrastructure (SSH/VPS), for clients without a
   local repo under `projects/`
 
-Separate command family (not a `m-manager-*` sibling): `/m-dev` and its own siblings own all Jira/code/PR
+Separate command family (not a `m-manager-*` sibling): `/m-dev` and its own siblings own all ticket/code/PR
 logic for clients with a local repo. Phase 2 above delegates to `/m-dev` for anything requiring local
 development, or to `/m-manager-exec` for anything requiring remote infra execution — it never duplicates
 either's logic locally.

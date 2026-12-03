@@ -61,7 +61,7 @@ def reset_state(sid):
                 pass
 
 
-def digests_for(text, sid, paths_only=False):
+def digests_for(text, sid, paths_only=False, task_text=""):
     import memory_compile as mc
     import memory_query as mq
 
@@ -77,25 +77,36 @@ def digests_for(text, sid, paths_only=False):
             continue
         if f"client:{c}" not in done:
             scopes.append(("client", c))
-            done.update(f"repo:{r}" for r in aliases["clients"].get(c, []))  # client digest includes them
-            done.add(f"client:{c}")
     for r in repos:
         if f"repo:{r}" not in done:
             scopes.append(("repo", r))
-            done.add(f"repo:{r}")
     if not scopes:
         return None
     parts, used = [], 0
     for kind, name in scopes:
+        if f"{kind}:{name}" in done:
+            continue
         f = os.path.join(mc.OUT, f"{kind}-{mc.safe_name(name)}.md")
         try:
-            content = open(f, encoding="utf-8").read().strip()
+            with open(f, encoding="utf-8") as source:
+                content = source.read().strip()
         except OSError:
             continue
+        if task_text and "Generado por scripts/memory_compile.py" in content:
+            dynamic, _ = mc.render_scope(kind, name, aliases, task_text[:4000])
+            if dynamic:
+                content = dynamic.strip()
+        if not content:
+            continue
+        if used and used + len(content) > MAX_CHARS:
+            break  # retry this scope on the next hook call
         if used + len(content) > MAX_CHARS:
             content = content[: max(0, MAX_CHARS - used)].rsplit("\n", 1)[0] + "\n_(recortado)_"
         parts.append(content)
         used += len(content)
+        done.add(f"{kind}:{name}")
+        if kind == "client":
+            done.update(f"repo:{r}" for r in aliases["clients"].get(name, []))  # client digest includes them
         if used >= MAX_CHARS:
             break
     st["injected"] = sorted(done)
@@ -133,7 +144,8 @@ def main():
             return
     else:
         return
-    ctx = digests_for(text, sid, paths_only=(event == "PostToolUse"))
+    ctx = digests_for(text, sid, paths_only=(event == "PostToolUse"),
+                      task_text=text if event == "UserPromptSubmit" else "")
     if ctx:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": ctx}},
                          ensure_ascii=False))

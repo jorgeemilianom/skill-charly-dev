@@ -4,7 +4,8 @@ CLAUDE.local.md
 memory/
 scripts/local/
 .claude/settings.local.json
-.env.jira
+.env.projects
+/.impeccable/
 
 # Python bytecode cache — generated wherever a .py script gets run, not source:
 __pycache__/
@@ -18,3 +19,10 @@ Business/*
 
 # Worktrees locales (tickets y delegaciones de scripts/delegate.py)
 worktrees/
+.env.jira
+
+# Estado local de la VPS, nunca al repo público:
+/backups/
+/CHC-mysql-broken/
+/output/
+/infra/

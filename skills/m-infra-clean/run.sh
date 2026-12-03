@@ -4,13 +4,12 @@
 #   run.sh <alias>|all [--cron]
 #
 # Lee memory/infra/inventory.json (lo arma /m-infra-clean en su primera corrida, a partir de
-# Business/). Solo maneja hosts con auth `local` o `key` — los de contraseña quedan para la corrida
-# interactiva del skill, que sigue el Agent.md del cliente (el cron nunca toca passwords).
+# Business/). Maneja hosts con auth `local`, `key` o `key-restricted`; el cron nunca toca passwords.
 # Por host guarda en memory/infra/runs/<alias>/: <ts>.txt (salida cruda, ya redactada) y <ts>.json
 # (hallazgos de evaluate.py, comparados contra la corrida anterior). Conserva las últimas 12.
 # Al final actualiza memory/infra/last-run.json (lo lee /m-manager-digest) y, con --cron, avisa al
-# webhook INFRA_NOTIFY_WEBHOOK de config.sh si está definido.
-# Nunca modifica nada en los hosts: el script remoto viaja por stdin vía base64, sin dejar archivos.
+# transporte compartido del harness configurado en config.sh.
+# La colección nunca modifica los hosts. Las claves restringidas ejecutan la copia instalada del colector.
 
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
@@ -50,6 +49,10 @@ while IFS=$'\x1f' read -r alias auth host port user key ports age; do
       case "$key" in /*) ;; *) key="$WS/$key" ;; esac
       timeout 300 ssh -n -i "$key" -p "$port" -o BatchMode=yes -o ConnectTimeout=15 \
         -o StrictHostKeyChecking=yes "$user@$host" "$REMOTE_CMD" > "$raw" 2>/dev/null ;;
+    key-restricted)
+      case "$key" in /*) ;; *) key="$WS/$key" ;; esac
+      timeout 300 ssh -n -T -i "$key" -p "$port" -o BatchMode=yes -o ConnectTimeout=15 \
+        -o StrictHostKeyChecking=yes "$user@$host" > "$raw" 2>/dev/null ;;
     *) echo "$alias: auth=$auth — solo corrida interactiva (/m-infra-clean $alias)"; echo "$alias" >> "$MANUAL"; continue ;;
   esac
   if ! grep -q '^### meta' "$raw"; then
@@ -70,9 +73,8 @@ rm -f /tmp/.m-infra-hosts.$$
 python3 "$HERE/summarize.py" "$WS/memory/infra" "$([ "$MODE" = --cron ] && echo cron || echo manual)" "$ERRS" "$MANUAL"
 rm -f "$ERRS" "$MANUAL"
 
-# Aviso de cada corrida del cron (webhook genérico o bot de WhatsApp, ver notify.py). La URL/token
-# viven en config.sh (gitignored), nunca en este repo.
-if [ "$MODE" = "--cron" ] && [ -f "$WS/config.sh" ]; then
-  ( set -a; . "$WS/config.sh"; set +a; python3 "$HERE/notify.py" "$WS/memory/infra/last-notify.json" ) || rc=1
+# Aviso de cada corrida del cron. El comando compartido carga config.sh (gitignored).
+if [ "$MODE" = "--cron" ]; then
+  "$WS/scripts/notify.sh" --payload-file "$WS/memory/infra/last-notify.json" || rc=1
 fi
 exit $rc

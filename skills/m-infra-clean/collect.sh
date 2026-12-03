@@ -11,6 +11,7 @@
 
 set -u
 export LC_ALL=C
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 T="timeout 20"
 
 if [ "$(id -u)" -eq 0 ]; then SUDO=""; ROOT=yes
@@ -182,7 +183,7 @@ echo "journal=$(journalctl --disk-usage 2>/dev/null | grep -oE '[0-9.]+[KMGT]' |
 echo "-- /var/log más pesados"
 $SUDO du -xsh /var/log/* 2>/dev/null | sort -rh | head -10
 echo "-- archivos de log > 200 MB (cualquier parte del disco raíz, excepto docker overlay)"
-$SUDO find / -xdev \( -path /proc -o -path /var/lib/docker/overlay2 \) -prune -o -type f \( -name '*.log' -o -name '*.log.*' -o -name '*-json.log' \) -size +200M -printf '%s %p\n' 2>/dev/null | sort -rn | head -12 | awk '{printf "%.0fMB %s\n",$1/1048576,$2}'
+$T $SUDO find / -xdev \( -path /proc -o -path /var/lib/docker/overlay2 \) -prune -o -type f \( -name '*.log' -o -name '*.log.*' -o -name '*-json.log' \) -size +200M -printf '%s %p\n' 2>/dev/null | sort -rn | head -12 | awk '{printf "%.0fMB %s\n",$1/1048576,$2}'
 echo "-- errores de logrotate (7 días)"
 if have journalctl && [ "$ROOT" = yes ]; then $T $SUDO journalctl -q -u logrotate --since "7 days ago" --no-pager 2>/dev/null | grep -iE 'error|duplicate' | tail -5
 else grep -hiE 'logrotate.*(error|duplicate)' /var/log/syslog /var/log/messages 2>/dev/null | tail -5; fi
@@ -199,7 +200,15 @@ have certbot && [ "$ROOT" = yes ] && { systemctl is-active certbot.timer 2>/dev/
 
 sec backups
 # Último dump por directorio (30 días); el SKILL cruza esto con los backups esperados del inventario.
-# Solo archivos > 100 KB (descarta migraciones/fixtures .sql del código) y fuera de /tmp.
-$SUDO find / -xdev \( -path /proc -o -path /var/lib/docker -o -path /usr -o -path /snap -o -path /tmp -o -name node_modules \) -prune -o -type f \( -name '*.sql' -o -name '*.sql.gz' -o -name '*.dump' -o -name '*.sql.zst' \) -size +100k -mtime -30 -printf '%TY-%Tm-%Td %s %p\n' 2>/dev/null | sort -r \
+# En rutas de backup conocidas acepta dumps pequeños (>1 KB); en la búsqueda general usa >100 KB
+# para descartar migraciones/fixtures .sql del código.
+if [ -d /var/www/msoftia/infra/backups ]; then
+  BACKUP_SCAN=$($T $SUDO find /var/www/msoftia/infra/backups -type f \( -name '*.sql' -o -name '*.sql.gz' -o -name '*.dump' -o -name '*.sql.zst' \) -size +1k -mtime -30 -printf '%TY-%Tm-%Td %s %p\n' 2>/dev/null)
+else
+  BACKUP_SCAN=$($T $SUDO find / -xdev \( -path /proc -o -path /var/lib/docker -o -path /usr -o -path /snap -o -path /tmp -o -name node_modules \) -prune -o -type f \( -name '*.sql' -o -name '*.sql.gz' -o -name '*.dump' -o -name '*.sql.zst' \) -size +100k -mtime -30 -printf '%TY-%Tm-%Td %s %p\n' 2>/dev/null)
+fi
+BACKUP_SCAN_STATUS=$?
+printf '%s\n' "$BACKUP_SCAN" | sort -r \
   | awk '{d=$3; sub(/\/[^\/]*$/,"",d); if (!(d in seen)) {seen[d]=1; printf "%s %.1fMB %s\n",$1,$2/1048576,$3}}' | head -20
+[ "$BACKUP_SCAN_STATUS" -eq 0 ] || echo "scan_truncated=yes"
 } 2>/dev/null | redact
