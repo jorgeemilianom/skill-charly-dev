@@ -43,7 +43,18 @@ CORRECTION = re.compile(
     r"est[aá] mal|mal[,.!]|te equivocaste|equivocad|incorrect|al rev[eé]s|"
     r"te dije|ya te dije|otra vez|de nuevo (lo|te)|por qu[eé] (hiciste|cambiaste|borraste|tocaste|pusiste)|"
     r"nunca |siempre |no vuelvas|deja de|dej[aá] de|par[aá],|fren[aá]|esper[aá],|en realidad|"
-    r"no (te )?(ped[ií]|dije)|eso no (era|es)|revert[ií]|deshac[eé])",
+    r"no (te )?(ped[ií]|dije)|eso no (era|es)|revert[ií]|deshac[eé]|"
+    # Auditoría 2026-12-04: con solo lo de arriba el miner detectaba 1 de 13 correcciones reales.
+    r"no (me )?(dejes|olvides|veo|se ve|aparece|carga|anda)|no te olvides|no qu?i+u?ero|no (en|a) prod|"
+    r"(s[ií],? )?pero (cu[aá]l|por qu[eé]|asegur|record|no )|aseg[uú]r(ate|emos)|"
+    r"(s[ií],? )?(record[aá]|recuerda) |ya no (son|es|est[aá])|sigue[n]? (molestando|llegando|fallando|ca[ií]d)|"
+    r"(s[ií] )?ten[eé]s acceso|anteriormente (vos|lo|te))",
+    re.IGNORECASE)
+# Señales fuertes aunque no estén al principio ("avanza con todo, no quiero que dejes pendientes").
+CORRECTION_ANYWHERE = re.compile(
+    r"(no (me )?dejes pendientes|no qu?i+u?ero que dejes|te dije|ya te dije|hacerlo siempre|"
+    r"no veo (los cambios|nada|productos)|sigue[n]? (molestando|llegando|fallando)|"
+    r"ya no son (nuestros|muestros|clientes)|ten[eé]s acceso|vos (creaste|lo hiciste|hiciste))",
     re.IGNORECASE)
 SKIP = re.compile(r"^\s*(<|\[|caveat:|/|!|```)", re.IGNORECASE)
 RULE_ID = re.compile(r"\[([A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*-r\d+) · ")
@@ -154,8 +165,12 @@ def mine(kind, path, state, rules, stats, dry):
             prev = text
             continue
         t = text.strip()
-        answered_question = prev.rstrip().endswith("?") and re.match(r"(?i)\s*no\b", t)  # "no" a una pregunta del agente
-        if len(t) < 6 or len(t) > 2000 or SKIP.match(t) or not CORRECTION.search(t) or answered_question:
+        # "no" corto a una pregunta del agente = respuesta, no corrección ("No en prod aún, hasta terminar
+        # el módulo" sí lo es: trae una condición nueva).
+        answered_question = (prev.rstrip().endswith("?") and re.match(r"(?i)\s*no\b", t) and len(t) < 25
+                             and not CORRECTION_ANYWHERE.search(t))
+        hit = CORRECTION.search(t) or CORRECTION_ANYWHERE.search(t)
+        if len(t) < 6 or len(t) > 2000 or SKIP.match(t) or not hit or answered_question:
             prev = ""
             continue
         w = words(t + " " + prev[-400:])

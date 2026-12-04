@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Auditoría mecánica de sesiones: lo que una revisión "a mano" con IA buscaría, sin gastar tokens.
+
+Lee los transcripts de Claude Code de este workspace (~/.claude/projects/<ws>/*.jsonl, sin los de
+delegación) y reporta:
+
+- Errores de herramientas agrupados por clase. Las clases conocidas traen su remedio ya existente
+  (KNOWN): si una sigue apareciendo, el remedio no se está usando o no alcanza → convertirlo en hook.
+- Pausas evitables: mensajes del usuario de una palabra ("sí", "avanza", "seguí") que responden a una
+  pregunta del agente, y pedidos explícitos de "no dejes pendientes" / "hasta prod" (y cuántas veces se
+  repiten en la misma sesión: repetición = regla que no funciona).
+- Candidatos a script: prefijos de comandos Bash que se repiten en muchas sesiones (procedimientos que
+  el agente reconstruye cada vez) y los comandos con salidas más grandes (costo de contexto).
+- Reanudaciones ("Orca restarted", "continued from a previous conversation") y sesiones más pesadas.
+
+Solo lectura de transcripts; con --save escribe memory/evidence/session_audit/<fecha>.md y una línea
+de resumen en stdout (para nightly_learning.sh). No imprime textos largos del usuario ni credenciales.
+Uso: session_audit.py [--days 7] [--save] [--json]
+"""
+import argparse
+import collections
+import glob
+import json
+import os
+import re
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WS = os.path.dirname(HERE)
+OUT_DIR = os.path.join(WS, "memory", "evidence", "session_audit")
+
+# clase de error → (regex sobre el mensaje de error, remedio que ya existe)
+KNOWN = {
+    "git-credenciales": (r"could not read Username for 'https://github.com'",
+                         "env GIT_CONFIG_COUNT/KEY_0/VALUE_0 = credential.helper '!gh auth git-credential' en "
+                         ".claude/settings.local.json; o scripts/local/git-gh.sh"),
+    "git-lock-ref": (r"cannot lock ref|unable to create '.*\.lock'|Permission denied.*logs/refs",
+                     "reflogs con dueño ajeno: copiar+mover el archivo (memoria CloudHubCorp), no chown"),
+    "workspace-env-sin-WS": (r"/config\.sh: No such file", "scripts/workspace-env.sh deriva WS solo (fix 2026-12-04)"),
+    "chrome-no-encontrado": (r"No Chrome|no Chrome found|found none: No Chrome",
+                             "CHROME_PATH en .claude/settings.local.json (chromium de ~/.cache/ms-playwright)"),
+    "sleep-bloqueado": (r"Blocked: sleep", "usar Monitor / run_in_background, no sleep en foreground"),
+    "archivo-no-leido": (r"File has not been read yet", "Read antes de Write/Edit"),
+    "permiso-denegado": (r"Permission for this command was denied|permission denied", "revisar permisos/allowlist"),
+    "modulo-python": (r"ModuleNotFoundError|ERR_MODULE_NOT_FOUND", "uv run --with <pkg> / dependencias del script"),
+    "timeout": (r"timed out|Terminated|Command timed out", "Monitor o run_in_background para esperas largas"),
+    "interrumpido": (r"Tool call interrupted|session ended before", "reanudación: revisar estado antes de repetir"),
+}
+BARE_YES = re.compile(r"^\s*(s[ií]+|sisi|dale|ok|okay|avanz[aá]|avancemos|seg[uú]i|continu[aá]|listo|perfecto|"
+                      r"adelante|hacelo)\b[\s,.!]*(\S+\s*){0,6}$", re.I)
+AUTONOMY = re.compile(r"no (me )?dejes pendientes|no qu?i+u?ero que dejes|avanz\w* con todo|hasta (prod|deploy|despleg)|"
+                      r"todo hasta|no te bloquees", re.I)
+RESTART = re.compile(r"^(Orca restarted|Your response above was cut off)")
+COMPACT = re.compile(r"^This session is being continued")
+NOISE = re.compile(r"^(<|Base directory for this skill|Name this chat|Sos un agente|\[Image|Stop hook feedback|Caveat:)")
+
+
+def transcripts(days, ws=WS):
+    proj = os.path.expanduser("~/.claude/projects/" + ws.replace("/", "-"))
+    cutoff = time.time() - days * 86400
+    return sorted((p for p in glob.glob(os.path.join(proj, "*.jsonl")) if os.path.getmtime(p) >= cutoff),
+                  key=os.path.getmtime)
+
+
+def user_text(content):
+    if isinstance(content, str):
+        return content
+    if any(isinstance(x, dict) and x.get("type") == "tool_result" for x in content or []):
+        return None
+    return " ".join(x.get("text", "") for x in content or [] if isinstance(x, dict) and x.get("type") == "text")
+
+
+def cmd_key(cmd):
+    """Prefijo estable de un comando Bash: ignora cd/export/asignaciones y paths de scratchpad."""
+    for seg in re.split(r"&&|;|\|\||\n", cmd):
+        s = seg.strip()
+        if not s or re.match(r"^(cd|export|source|set|umask|echo|printf)\b|^[A-Z_][A-Z0-9_]*=", s):
+            continue
+        s = re.sub(r"/tmp/\S+", "TMP", s)
+        w = s.split()
+        n = 3 if w[0] in ("uv", "python3", "git", "gh", "ssh", "docker", "npm", "npx", "node", "bash", "make", "curl") else 1
+        if w[0] == "git" and len(w) > 2 and w[1] == "-c":
+            return "git -c credential.helper=… (manual)"
+        return " ".join(w[:n])[:80]
+    return None
+
+
+def audit(days, ws=WS):
+    R = {"sessions": 0, "user_msgs": 0, "bare_yes": 0, "autonomy_asks": 0, "autonomy_repeat_sessions": 0,
+         "resumes": 0, "compactions": 0, "errors": collections.Counter(), "unknown_errors": collections.Counter(),
+         "cmd": collections.Counter(), "cmd_sessions": collections.defaultdict(set),
+         "out_chars": collections.Counter(), "heavy": [], "pause_samples": []}
+    for path in transcripts(days, ws):
+        sid = os.path.basename(path)[:8]
+        R["sessions"] += 1
+        last_asst, autonomy_here, tools, turns, cache = "", 0, {}, 0, 0
+        for line in open(path, errors="replace"):
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            m = d.get("message") or {}
+            if d.get("type") == "assistant":
+                turns += 1
+                cache += (m.get("usage") or {}).get("cache_read_input_tokens", 0)
+                for c in m.get("content") or []:
+                    if c.get("type") == "text" and c.get("text", "").strip():
+                        last_asst = c["text"].strip()
+                    elif c.get("type") == "tool_use":
+                        tools[c["id"]] = (c["name"], c.get("input") or {})
+                        if c["name"] == "Bash":
+                            k = cmd_key(c["input"].get("command", ""))
+                            if k:
+                                R["cmd"][k] += 1
+                                R["cmd_sessions"][k].add(sid)
+            elif d.get("type") == "user":
+                content = m.get("content")
+                for c in content if isinstance(content, list) else []:
+                    if not (isinstance(c, dict) and c.get("type") == "tool_result"):
+                        continue
+                    name, inp = tools.get(c.get("tool_use_id"), ("?", {}))
+                    body = c.get("content")
+                    body = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
+                    if name == "Bash":
+                        k = cmd_key(inp.get("command", ""))
+                        if k:
+                            R["out_chars"][k] += len(body)
+                    if c.get("is_error"):
+                        cls = next((k for k, (rx, _) in KNOWN.items() if re.search(rx, body, re.I)), None)
+                        if cls:
+                            R["errors"][cls] += 1
+                        else:
+                            R["unknown_errors"][f"{name}: " + re.sub(r"\d+", "N", body.strip().splitlines()[-1] if body.strip() else "")[:90]] += 1
+                t = user_text(content)
+                if t is None:
+                    continue
+                t = t.strip()
+                if RESTART.match(t):
+                    R["resumes"] += 1
+                    continue
+                if COMPACT.match(t):
+                    R["compactions"] += 1
+                    continue
+                if not t or NOISE.match(t):
+                    continue
+                R["user_msgs"] += 1
+                if AUTONOMY.search(t):
+                    R["autonomy_asks"] += 1
+                    autonomy_here += 1
+                if BARE_YES.match(t) and "?" in last_asst[-400:]:
+                    R["bare_yes"] += 1
+                    tail = last_asst[-400:]
+                    tail = tail[:tail.rfind("?") + 1]
+                    q = tail[tail.rfind("¿"):] if "¿" in tail else tail.splitlines()[-1]
+                    R["pause_samples"].append(q[:100].replace("\n", " "))
+                last_asst = ""
+        if autonomy_here >= 2:
+            R["autonomy_repeat_sessions"] += 1
+        R["heavy"].append((cache, turns, sid))
+    R["heavy"] = sorted(R["heavy"], reverse=True)[:5]
+    return R
+
+
+def render(R, days):
+    pct = 100 * R["bare_yes"] / max(1, R["user_msgs"])
+    L = [f"# Auditoría de sesiones — últimos {days} días ({time.strftime('%Y-%m-%d')})", "",
+         f"- Sesiones: {R['sessions']} · mensajes del usuario: {R['user_msgs']} · reinicios/cortes: {R['resumes']} · compactaciones: {R['compactions']}",
+         f"- **Pausas evitables:** {R['bare_yes']} respuestas «sí/avanza» a una pregunta del agente ({pct:.0f}%); "
+         f"{R['autonomy_asks']} pedidos de «no dejes pendientes / hasta prod», repetidos en {R['autonomy_repeat_sessions']} sesión(es)",
+         "", "## Errores de herramientas por clase conocida (remedio existente)"]
+    for k, v in R["errors"].most_common():
+        L.append(f"- {v}× **{k}** → {KNOWN[k][1]}")
+    if R["unknown_errors"]:
+        L += ["", "## Errores sin clasificar (top 10)"]
+        L += [f"- {v}× {k}" for k, v in R["unknown_errors"].most_common(10)]
+    L += ["", "## Candidatos a script (comando repetido en ≥3 sesiones)"]
+    rep = [(len(R["cmd_sessions"][k]), v, k) for k, v in R["cmd"].items() if len(R["cmd_sessions"][k]) >= 3]
+    skip = {"grep", "sed", "cat", "ls", "head", "tail", "find", "wc", "mkdir", "for", "awk", "cp", "rm", "[", "do", "du",
+            "timeout", "sleep", "date", "which", "ps", "free", "diff", "sudo", "until", "while", "if", "python3 - <<'EOF'",
+            "python3 -c \"", "python3 -c \"import"}
+    rep = [r for r in sorted(rep, reverse=True) if r[2] not in skip and not re.match(r"^[($]|^\w+=\$\(", r[2])]
+    L += [f"- {k} — {v} usos en {ns} sesiones" for ns, v, k in rep[:20]]
+    L += ["", "## Comandos con más salida (costo de contexto, chars)"]
+    L += [f"- {v:,} {k}" for k, v in R["out_chars"].most_common(8)]
+    L += ["", "## Sesiones más pesadas (cache read)"]
+    L += [f"- {sid}: {c/1e6:.1f}M tokens en {t} turnos" for c, t, sid in R["heavy"]]
+    if R["pause_samples"]:
+        L += ["", "## Ejemplos de pausas (pregunta del agente → el usuario dijo «sí/avanza»)"]
+        L += [f"- {q}" for q in R["pause_samples"][-8:]]
+    return "\n".join(L) + "\n"
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--days", type=int, default=7)
+    ap.add_argument("--save", action="store_true")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--workspace", default=WS, help="workspace cuyos transcripts leer (default: este)")
+    a = ap.parse_args()
+    R = audit(a.days, os.path.abspath(a.workspace))
+    if a.json:
+        R2 = {k: (dict(v) if isinstance(v, collections.Counter) else v) for k, v in R.items() if k != "cmd_sessions"}
+        print(json.dumps(R2, ensure_ascii=False, indent=1, default=list))
+        return
+    md = render(R, a.days)
+    if not a.save:
+        print(md)
+        return
+    os.makedirs(OUT_DIR, exist_ok=True)
+    out = os.path.join(OUT_DIR, time.strftime("%Y-%m-%d") + ".md")
+    with open(out, "w") as f:
+        f.write(md)
+    top = ", ".join(f"{k} {v}" for k, v in R["errors"].most_common(3)) or "sin errores conocidos"
+    print(f"auditoría: {R['bare_yes']}/{R['user_msgs']} pausas evitables · {R['autonomy_asks']} «no dejes pendientes» · "
+          f"errores: {top} → {os.path.relpath(out, WS)}")
+
+
+if __name__ == "__main__":
+    main()

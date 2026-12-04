@@ -23,6 +23,11 @@
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/context_guard.py\"",
             "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/autonomy_hook.py\" prompt",
+            "timeout": 5
           }
         ]
       }
@@ -47,6 +52,17 @@
             "type": "command",
             "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/image_shrink.py\"",
             "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/autonomy_hook.py\" stop",
+            "timeout": 5
           }
         ]
       }

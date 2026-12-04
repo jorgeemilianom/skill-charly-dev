@@ -8,5 +8,6 @@ mkdir -p "$WS/memory/evidence"
   echo "== $(date -Is)"
   python3 "$WS/scripts/evidence.py" harvest --days 30
   python3 "$WS/scripts/correction_miner.py" --since-days 2
+  python3 "$WS/scripts/session_audit.py" --days 7 --save
 } >>"$LOG" 2>&1
 tail -n 400 "$LOG" > "$LOG.tmp" && mv "$LOG.tmp" "$LOG"
