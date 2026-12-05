@@ -28,6 +28,12 @@ the specific task touches, not just what the client has.
 - No deploys, uploads, write SQL, service restarts, cache clears, or production changes without
   explicit authorization in the current turn — no matter how small the change looks.
 - Read-only checks (status, whoami, diff, logs) run freely, no need to ask before each one.
+- **Resolve access with `python3 scripts/access.py find <cliente|ip|dominio|servicio>` first** — it parses
+  every `Business/**/credentials.md`, `Agent.md`, `INFRA.md` and `~/.ssh/config` and prints user@host:port
+  and auth type, never the secret. Connect with `access.py exec|get|put <query> -- …` (password via paramiko,
+  key via ssh); `access.py pwfile <query>` only if another tool needs a password file. Never `cat`/`sed`/
+  `grep` a `credentials.md` (a PreToolUse hook blocks it: masks fail and secrets leaked into transcripts),
+  and never say "no access / password missing" before `access.py find` came back empty.
 
 ---
 

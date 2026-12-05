@@ -60,9 +60,8 @@ There is no separate registry: the source of truth is what `Business/` already d
 1. `Business/INFRA.md` — our own servers (purpose, provider, how to connect, backups, monitoring).
 2. `Business/Agent.md` — client registry.
 3. Each `Business/<cliente>/Agent.md`, `context.md`, `client.md` — hosts, access method, layout.
-4. `Business/<cliente>/credentials.md` — **only to learn whether access exists and where**, never to
-   read values into chat: `grep -nF '<ip>' credentials.md | cut -d: -f1` (line numbers only; never
-   `grep -A/-B/-C`, never print matching lines).
+4. Access per host: `python3 scripts/access.py find <ip|cliente>` — prints user@host:port, auth type and
+   the `credentials.md:<línea>` pointer, never the secret (reading `credentials.md` raw is blocked by a hook).
 
 Build one entry per reachable host. Schema (no secrets — only pointers):
 
