@@ -7,9 +7,9 @@ sintaxis exacta, argumentos, ejemplos.
 
 Dos familias de comandos:
 
-- **`/m-dev*`** — flujo técnico: ticket → código → PR → cierre. Crea/edita código, Jira, PRs.
+- **`/m-dev*`** — flujo técnico: ticket → código → PR → cierre. Crea/edita código, tickets, PRs.
 - **`/m-manager*`** — capa de negocio: contexto de cliente, requerimientos, ejecución remota. Nunca
-  toca código, Jira ni PRs directamente — delega a `/m-dev` cuando hace falta desarrollo.
+  toca código, tickets ni PRs directamente — delega a `/m-dev` cuando hace falta desarrollo.
 
 ---
 
@@ -25,7 +25,7 @@ Punto de entrada por defecto. Detecta el tipo de argumento y rutea solo.
 | `/m-dev review https://github.com/org/repo/pull/42` | `review <URL>` | Rutea a `/m-dev-review` (PR ajena) |
 | `/m-dev PROJ-123 <subcomando>` | ticket + subcomando | Rutea al skill hermano que corresponda |
 
-Antes de arrancar cualquier flujo, `/m-dev` verifica prerrequisitos (config.sh, credenciales Jira, gh
+Antes de arrancar cualquier flujo, `/m-dev` verifica prerrequisitos (config.sh, acceso al gestor de proyectos, gh
 auth, repos clonados). Si falta algo, dirige a `/m-dev-setup`.
 
 ---
@@ -43,7 +43,7 @@ Correr una vez después de clonar, o cuando `/m-dev` reporte prerrequisitos falt
 ```
 /m-dev-create agregar cancelación de reservas
 ```
-Discute el alcance, arma el spec, resuelve el epic (lista cacheada) y crea el ticket en Jira.
+Discute el alcance, arma el spec, resuelve el epic (lista cacheada) y crea el ticket en el gestor de proyectos del backoffice.
 
 ### `/m-dev-assess` — assessment técnico previo al código
 ```
@@ -54,14 +54,14 @@ Una sola confirmación del usuario cubre también la documentación del ticket y
 
 ### `/m-dev-pr` — crear PR / procesar revisión
 ```
-/m-dev-pr PROJ-123           # Fase 1: arma el PR, lo abre con gh, comenta en Jira, corre code-review ultra
+/m-dev-pr PROJ-123           # Fase 1: arma el PR, lo abre con gh, comenta en el ticket, corre code-review ultra
 /m-dev-pr PROJ-123 review    # Fase 2: registra la ronda de revisión, implementa fixes, valida, commit, push
 ```
 
 ### `/m-dev-reflect` — snapshot / cierre
 ```
 /m-dev-reflect PROJ-123              # checkpoint: guarda snapshot del estado actual
-/m-dev-reflect PROJ-123 closing      # cierre: reflexión completa, guarda en memory/, comenta en Jira
+/m-dev-reflect PROJ-123 closing      # cierre: reflexión completa, guarda en memory/, comenta en el ticket
 ```
 Se puede invocar en cualquier momento del ciclo de vida del ticket, no solo al cerrar.
 
@@ -112,7 +112,7 @@ Requiere `DB_SYNC_REPOS` configurado en `config.sh`. `<proyecto>` debe estar en 
 /m-manager digest                       # rutea a /m-manager-digest
 /m-manager <cliente> exec <tarea>       # rutea a /m-manager-exec
 ```
-Nunca crea/edita código, Jira ni PRs — cuando el requerimiento necesita desarrollo, delega a `/m-dev`
+Nunca crea/edita código, tickets ni PRs — cuando el requerimiento necesita desarrollo, delega a `/m-dev`
 (que a su vez llama a `/m-dev-create` si no hay ticket todavía).
 
 ### `/m-manager-create` — bootstrap de un cliente nuevo
@@ -134,7 +134,7 @@ Muestra el contenido actual y agrega contexto/notas nuevas. No toca `credentials
 /m-manager-status                # todos los clientes
 /m-manager-status NombreCliente  # un cliente puntual
 ```
-Combina contexto de negocio + actividad Jira/repo vinculada; abre la conversación, no ejecuta nada.
+Combina contexto de negocio + actividad de tickets/repo vinculada; abre la conversación, no ejecuta nada.
 
 ### `/m-manager-digest` — todo consolidado
 ```
@@ -147,7 +147,7 @@ de una rutina semanal programada, pero funciona igual on-demand.
 ```
 /m-manager-exec NombreCliente reiniciar el servicio de sync
 ```
-Para clientes cuyo trabajo no vive en un repo local con Jira/PRs, sino directo sobre su
+Para clientes cuyo trabajo no vive en un repo local con tickets/PRs, sino directo sobre su
 infraestructura (VPS, hosting compartido) por SSH/SFTP. Lecturas corren libres; todo lo que muta
 estado remoto (deploy, restart, escritura) pide autorización explícita cada vez.
 

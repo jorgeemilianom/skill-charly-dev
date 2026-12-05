@@ -1,6 +1,6 @@
 ---
 name: m-dev-setup
-description: "First-run setup and environment health check for this workspace: scaffolds config.sh, checks required tools, Jira credentials, GitHub CLI auth, and that the repos listed in REPOS are actually cloned under projects/. Run once after cloning, or any time /m-dev reports missing prerequisites. Use 'check' as an argument for a read-only pass with no prompts."
+description: "Use /m-dev-setup to check or initialize local config, backoffice tracker access, GitHub auth, tools, and cloned repos."
 allowed-tools: Bash Read Write
 ---
 
@@ -33,15 +33,15 @@ while [ "$WS" != "/" ] && { [ ! -f "$WS/CLAUDE.md" ] || [ ! -f "$WS/config.examp
 - In `check` mode: report missing, stop here (don't scaffold interactively during a check).
 - Otherwise: `cp "$WS/config.example.sh" "$WS/config.sh"`, then ask the user for each value one at a
   time (none of these are secrets — safe to ask and write directly):
-  - `PROJECT_KEY` (Jira project key, uppercase, e.g. `PROJ`)
+  - `PROJECT_KEY` (project key in the backoffice tracker, uppercase, e.g. `PROJ`)
   - `PROJECT_KEY_LOWER` (same, lowercase, used in branch names)
-  - `JIRA_BASE_URL` (e.g. `https://your-org.atlassian.net`)
+  - `PROJECTS_MCP_URL` / `PROJECTS_WEB_URL` (backoffice MCP endpoint and web base, e.g. `https://your-backoffice/api/index.php/mcp`)
   - `REPOS` (space-separated repo directory names, implementation order — backend first)
   - `PROJECTS_SUBDIR` (subfolder repos live under, e.g. `projects` — empty for flat layout)
   - `SPECIAL_REPO_PATTERNS` / `SPECIAL_REPO_BASE` (repos with a non-`master` base branch, if any)
   - `DB_SYNC_REPOS` (repos supporting `/m-dev-db-sync` — empty to disable)
   Write each answer into `$WS/config.sh` (replace the corresponding `export VAR="..."` line). Leave
-  `JIRA_SCRIPTS` and `CLAUDE_MEMORY_INDEX` as their defaults unless the user has a reason to override.
+  `PROJECTS_MCP_KEY_FILE` and `CLAUDE_MEMORY_INDEX` as their defaults unless the user has a reason to override.
 
 **If `EXISTS`:**
 ```bash
@@ -64,22 +64,23 @@ If either is missing, show the install link and stop — nothing else works with
 
 ---
 
-## Step 3 — Jira credentials
+## Step 3 — Backoffice tracker access
 
 ```bash
-if [ -f ~/.env.jira ] || [ -f ~/.jira/profiles.json ]; then echo "jira: OK"; else echo "jira: MISSING"; fi
+python3 "$WS/scripts/projects.py" check
 ```
 
-**If `MISSING`**: do **not** try to run `jira-setup.py` yourself — its credential prompts (API token /
-personal access token) are interactive-only by design (no CLI flag exists for them, so secrets never
-land in shell history or process args). Tell the user:
+`OK · <url> · proyecto <KEY> · estados: ...` means URL, API key and project all work.
 
-> "Faltan credenciales de Jira. Corré esto vos mismo en una terminal (no acá en el chat, para no pasar
-> el token por la conversación):
-> `uv run $WS/scripts/jira-communication/scripts/core/jira-setup.py`
-> Cuando termine, volvé a correr `/m-dev-setup` para confirmar."
+**If it fails for the key** (missing or `Invalid or expired API Key`): never ask for the key in chat.
+Tell the user:
 
-Stop here in both modes if missing — nothing Jira-related works without this.
+> "Falta la API key MCP del backoffice. Generala en el backoffice (Admin → MCP, business dueño del
+> proyecto) y guardala vos mismo en una terminal: `echo 'PROJECTS_MCP_KEY=<key>' > ~/.env.projects && chmod 600 ~/.env.projects`.
+> Después volvé a correr `/m-dev-setup`."
+
+If it fails for the project (`Proyecto no encontrado`), fix `PROJECT_KEY` in `config.sh`. Stop here in
+both modes while it fails — nothing ticket-related works without this.
 
 ---
 
@@ -89,7 +90,7 @@ Stop here in both modes if missing — nothing Jira-related works without this.
 gh auth status &>/dev/null && echo "gh auth: OK" || echo "gh auth: MISSING"
 ```
 
-**If `MISSING`**: tell the user to run `gh auth login` themselves (same reasoning as Jira — it's an
+**If `MISSING`**: tell the user to run `gh auth login` themselves (same reasoning as the API key — it's an
 interactive/browser flow this agent can't drive), then re-run `/m-dev-setup` to confirm.
 
 ---
@@ -131,6 +132,6 @@ Print a short checklist, one line per check from Steps 1–6, ✅ or ❌. If eve
 > "Todo listo. Corré `/m-dev <TICKET_ID>` para arrancar, o `/m-dev-create \"<idea>\"` si todavía no hay
 > ticket."
 
-If anything is ❌, list the exact remaining commands the user needs to run themselves (Jira setup, `gh
+If anything is ❌, list the exact remaining commands the user needs to run themselves (API key file, `gh
 auth login`, missing `git clone`s) — don't repeat generic advice, be specific to what's actually
 missing.

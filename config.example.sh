@@ -3,21 +3,22 @@
 # Copiá este archivo a config.sh y completá tus valores.
 # config.sh es gitignored — nunca lo commitees.
 
-# ── Jira ─────────────────────────────────────
-# Path al directorio de scripts de jira-communication.
-# Dejar vacío para usar la copia vendoreada en este repo (scripts/jira-communication),
-# resuelta directamente en runtime por cada skill. Setear esto solo si querés apuntar
-# a tu propia instalación separada de jira-communication.
-export JIRA_SCRIPTS=""
+# ── Gestor de proyectos (m_projects del backoffice, vía MCP) ──
+# Endpoint MCP del backoffice CloudHubCorp que expone las tools projects_*.
+export PROJECTS_MCP_URL="https://your-backoffice.example.com/api/index.php/mcp"
 
-# Project key de Jira (mayúsculas). Usado en los IDs de issue y en las búsquedas.
+# Base web del backoffice (links a <base>/Projects?issue=KEY).
+export PROJECTS_WEB_URL="https://your-backoffice.example.com"
+
+# Archivo con la API key MCP (línea PROJECTS_MCP_KEY=..., chmod 600). La key se genera en
+# el backoffice (Admin → MCP) y se guarda a mano; nunca en este archivo ni por chat.
+export PROJECTS_MCP_KEY_FILE="$HOME/.env.projects"
+
+# Project key (mayúsculas). Usado en los IDs de issue y en las búsquedas.
 export PROJECT_KEY="PROJ"
 
 # Versión en minúsculas (usada en patrones de nombre de rama como feature/proj-42)
 export PROJECT_KEY_LOWER="proj"
-
-# Tu URL base de Jira (sin barra final)
-export JIRA_BASE_URL="https://your-org.atlassian.net"
 
 # ── Repositorios ─────────────────────────────
 # Lista de nombres de directorio de repos, separados por espacio, en orden de
@@ -46,24 +47,37 @@ export DB_SYNC_REPOS=""
 # Referenciado desde agent-context.md como fallback legacy para que Codex también lo pueda ver. Dejar vacío para omitir.
 export CLAUDE_MEMORY_INDEX=""
 
-# ── /m-infra-clean ───────────────────────────
-# Aviso de cada corrida del cron de relevamiento (ver skills/m-infra-clean/notify.py). Vacío = sin aviso.
-#   webhook       → POST JSON (project, status, commit, actor, message) a INFRA_NOTIFY_WEBHOOK
+# ── Meta Ads ──────────────────────────────────
+# IDs numéricos de cuentas, solo para resolver el proyecto; confirmar estado y acceso con el conector en cada sesión.
+# Una variable por cuenta: META_ADS_ACCOUNT_<PROYECTO>_ID.
+export META_ADS_ACCOUNT_EJEMPLO_ID=""
+
+# ── Avisos del harness ───────────────────────
+# Los usan scripts/notify.sh, /m-infra-clean y scripts/daily_summary.py --send.
+# Las variables INFRA_NOTIFY_* antiguas siguen funcionando como fallback.
+#   webhook       → POST JSON (project, status, commit, actor, message) a HARNESS_NOTIFY_WEBHOOK
 #   evolution-bot → el texto llega por WhatsApp vía un bot n8n/Evolution API (endpoint + token del bot)
 #   mcp-whatsapp  → agenda el WhatsApp con una herramienta MCP del backend (URL + API key + id del bot)
-INFRA_NOTIFY_MODE=""
-INFRA_NOTIFY_MCP_URL=""          # ej. https://tu-dominio.com/api/index.php/mcp/stream
-INFRA_NOTIFY_MCP_KEY=""          # API key MCP — cargarla a mano, nunca por el chat
-INFRA_NOTIFY_BOT_ID=""
-INFRA_NOTIFY_WEBHOOK=""
-INFRA_NOTIFY_BOT_ENDPOINT=""
-INFRA_NOTIFY_BOT_TOKEN=""
-INFRA_NOTIFY_BOT_INSTANCE=""
-INFRA_NOTIFY_BOT_SERVER_URL=""
-INFRA_NOTIFY_PHONE=""            # destinatario, formato internacional sin + (ej. 5493410000000)
+#   evolution-direct → envía por Evolution API a HARNESS_NOTIFY_PHONE usando una instancia conectada
+HARNESS_NOTIFY_MODE=""
+HARNESS_NOTIFY_EVO_URL=""         # ej. https://evolution.example.com
+HARNESS_NOTIFY_EVO_KEY_FILE=""    # ruta privada a la API key, nunca el valor
+HARNESS_NOTIFY_EVO_INSTANCE=""    # nombre exacto de la instancia conectada
+HARNESS_NOTIFY_GROUP_JID=""       # grupo de avisos normales, formato ...@g.us
+HARNESS_NOTIFY_GROUP_SUBJECT=""   # nombre exacto del grupo de deploys; se valida antes de enviar
+HARNESS_NOTIFY_MCP_URL=""          # ej. https://tu-dominio.com/api/index.php/mcp/stream
+HARNESS_NOTIFY_MCP_KEY=""          # API key MCP — cargarla a mano, nunca por el chat
+HARNESS_NOTIFY_BOT_ID=""
+HARNESS_NOTIFY_WEBHOOK=""
+HARNESS_NOTIFY_BOT_ENDPOINT=""
+HARNESS_NOTIFY_BOT_TOKEN=""
+HARNESS_NOTIFY_BOT_INSTANCE=""
+HARNESS_NOTIFY_BOT_SERVER_URL=""
+HARNESS_NOTIFY_BOT_TEMPLATE=""    # opcional: JSON privado con el payload exacto del bot
+HARNESS_NOTIFY_PHONE=""            # destinatario, formato internacional sin + (ej. 5493410000000)
 
 # ── Notas ────────────────────────────────────
 # Correr /m-dev-setup después de clonar (desde Claude Code o Codex, dentro de este repo) para
 # scaffoldear este archivo interactivamente en vez de editarlo a mano — también chequea
-# herramientas requeridas, credenciales de Jira, auth de GitHub, y que los REPOS estén clonados bajo
+# herramientas requeridas, acceso al gestor de proyectos, auth de GitHub, y que los REPOS estén clonados bajo
 # projects/. Las skills leen este archivo directamente en runtime; no hay paso de instalación.

@@ -4,8 +4,8 @@
 Cada turno re-lee todo el contexto acumulado (cacheado, pero se paga): en este workspace eso es ~70% del
 costo, y dos sesiones de 400+ turnos explicaron la mitad del consumo de 40. Este hook lee el tamaño de
 contexto del último turno en el transcript y, la primera vez que cruza cada umbral, muestra un aviso al
-usuario y le pide al agente que proponga cortar: checkpoint del ticket + /clear (+ /m-dev-resume), o
-/compact si la tarea sigue y el historial viejo ya no aporta.
+usuario y le pide al agente que cree un checkpoint local del ticket antes de continuar cuando pasa 110k.
+El corte de sesión queda para una pausa natural: /clear + /m-dev-resume, o /compact sin ticket.
 
 Umbrales: CONTEXT_GUARD_STEPS (tokens, default "120000,180000,250000") y después uno cada
 CONTEXT_GUARD_REPEAT (default 100000). Red de seguridad de CLAUDE_CODE_AUTO_COMPACT_WINDOW (.claude/settings.json),
@@ -20,6 +20,28 @@ import tempfile
 STEPS = [int(x) for x in os.environ.get("CONTEXT_GUARD_STEPS", "120000,180000,250000").split(",")]
 REPEAT = int(os.environ.get("CONTEXT_GUARD_REPEAT", "100000"))
 TAIL_BYTES = 400_000
+
+
+def state_path(sid):
+    d = os.path.join(tempfile.gettempdir(), f"skill-charly-dev-hooks-{os.getuid()}")
+    os.makedirs(d, mode=0o700, exist_ok=True)
+    return os.path.join(d, f"{sid or 'nosession'}.guard.json")
+
+
+def reset_state(sid):
+    try:
+        os.unlink(state_path(sid))
+    except OSError:
+        pass
+
+
+def advice(step):
+    if step < 110000:
+        return "Prepará un corte en la próxima pausa natural: /clear si cambia la tarea; /compact si continúa sin ticket."
+    return ("Si hay ticket y hubo avances desde el último checkpoint, guardá uno local "
+            "(/m-dev-reflect <ID> checkpoint). "
+            "Al terminar la fase actual, proponé /clear + /m-dev-resume <ID>; sin ticket, /compact. "
+            "No interrumpas una acción en curso.")
 
 
 def last_context(transcript):
@@ -51,9 +73,7 @@ def main():
     crossed = [s for s in steps if ctx >= s]
     if not crossed:
         return
-    d = os.path.join(tempfile.gettempdir(), f"skill-charly-dev-hooks-{os.getuid()}")
-    os.makedirs(d, mode=0o700, exist_ok=True)
-    sp = os.path.join(d, f"{sid}.guard.json")
+    sp = state_path(sid)
     try:
         warned = json.load(open(sp))
     except Exception:
@@ -64,15 +84,10 @@ def main():
     json.dump(warned + [step], open(sp, "w"))
     k = ctx // 1000
     print(json.dumps({
-        "systemMessage": f"Contexto en ~{k}k tokens: cada turno lo relee entero. Si cambiaste de tarea, /clear; "
-                         f"si es el mismo ticket, checkpoint (/m-dev-reflect) + /clear + /m-dev-resume.",
+        "systemMessage": f"Contexto ~{k}k tokens. {advice(step)}",
         "hookSpecificOutput": {
             "hookEventName": "UserPromptSubmit",
-            "additionalContext": (
-                f"[context_guard] El contexto de esta sesión está en ~{k}k tokens. Al final de tu respuesta, en UNA "
-                "línea, proponé cortar: si el pedido actual es otra tarea, /clear; si sigue el mismo ticket, guardar "
-                "checkpoint (/m-dev-reflect <ID> checkpoint) y /clear + /m-dev-resume <ID>; si no hay ticket, /compact. "
-                "No repitas este aviso hasta el próximo umbral."),
+            "additionalContext": f"[context_guard] {advice(step)} Avisá al usuario en una línea al cerrar la fase.",
         },
     }))
 

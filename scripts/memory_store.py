@@ -202,7 +202,10 @@ def update_json(name, fn, default=None, compile_after=True):
 def recompile():
     try:
         import memory_compile
-        memory_compile.compile_all(quiet=True)
+        # A second writer may have committed after the caller released its write lock.
+        # Compile the latest snapshot under the same lock so older output cannot land last.
+        with locked():
+            memory_compile.compile_all(quiet=True)
     except Exception as e:  # never block a memory write on the derived digests
         print(f"aviso: no se pudieron regenerar los digests compilados ({e})", file=sys.stderr)
 

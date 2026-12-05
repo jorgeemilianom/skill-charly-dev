@@ -23,9 +23,9 @@ la autenticación usa Bearer JWT con tokens de access/refresh.
 
 `internal-platform` es un producto separado — no comparte código ni infraestructura con los otros dos.
 
-## Jira
+## Tickets
 
-Los proyectos trackean el trabajo en Jira — ver `JIRA_BASE_URL` y `PROJECT_KEY` en `config.sh`.
+Los proyectos trackean el trabajo en el gestor de proyectos del backoffice — ver `PROJECTS_MCP_URL` y `PROJECT_KEY` en `config.sh` y `scripts/projects.py`.
 
 ## Puntos de entrada de cada sub-proyecto
 

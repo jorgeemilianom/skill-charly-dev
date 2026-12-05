@@ -26,6 +26,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -37,6 +38,7 @@ INBOX = os.path.join(COR, "inbox.jsonl")
 STATS = os.path.join(MEM, "evidence", "rule_stats.json")
 sys.path.insert(0, HERE)
 from text_similarity import overlap, words  # noqa: E402
+import memory_store as ms  # noqa: E402
 
 CORRECTION = re.compile(
     r"^\s*(no[,.!]|no (era|es|est[aá]|hagas|uses|toques|quiero|me gusta|funciona|anda|sirve)|eso no|"
@@ -61,17 +63,38 @@ RULE_ID = re.compile(r"\[([A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)*-r\d+) · ")
 
 
 def load(path, default):
-    try:
-        return json.load(open(path))
-    except Exception:
-        return default
+    return ms.read_json(os.path.relpath(path, MEM), default=default)
 
 
 def save(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.tmp"
-    json.dump(data, open(tmp, "w"), ensure_ascii=False, indent=1)
-    os.replace(tmp, path)
+    ms.write_json_atomic(os.path.relpath(path, MEM), data)
+
+
+def write_inbox(items):
+    os.makedirs(COR, exist_ok=True)
+    try:
+        current = os.stat(INBOX)
+        mode, gid = current.st_mode & 0o777, current.st_gid
+    except FileNotFoundError:
+        mode, gid = 0o664, None
+    fd, tmp = tempfile.mkstemp(prefix=".inbox-", dir=COR)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            for item in items:
+                f.write(json.dumps(item, ensure_ascii=False) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, mode)
+        if gid is not None:
+            try:
+                os.chown(tmp, -1, gid)
+            except OSError:
+                pass
+        os.replace(tmp, INBOX)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def active_rules():
@@ -189,13 +212,14 @@ def mine(kind, path, state, rules, stats, dry):
     return found
 
 
-def run(since_days, dry, only=None):
+def _run_locked(since_days, dry, only=None):
     state = load(STATE, {})
     stats = load(STATS, {})
     rules = active_rules()
     known = set()
     if os.path.exists(INBOX):
-        known = {json.loads(l)["id"] for l in open(INBOX) if l.strip()}
+        with open(INBOX) as f:
+            known = {json.loads(l)["id"] for l in f if l.strip()}
     items = []
     for kind, path in ([("claude", only)] if only else transcripts(since_days)):
         items += [i for i in mine(kind, path, state, rules, stats, dry) if i["id"] not in known]
@@ -204,13 +228,22 @@ def run(since_days, dry, only=None):
             print(f"- [{i['source']}] {i['user'][:140]!r} similar={[s['id'] for s in i['similar_rules']]}")
         print(f"{len(items)} corrección(es) candidata(s) [dry-run]")
         return
-    os.makedirs(COR, exist_ok=True)
-    with open(INBOX, "a") as f:
-        for i in items:
-            f.write(json.dumps(i, ensure_ascii=False) + "\n")
-    save(STATE, state)
+    if os.path.exists(INBOX):
+        with open(INBOX) as f:
+            existing = [json.loads(l) for l in f if l.strip()]
+    else:
+        existing = []
+    write_inbox(existing + items)
     save(STATS, stats)
+    save(STATE, state)
     print(f"correcciones: {len(items)} nueva(s) en memory/corrections/inbox.jsonl")
+
+
+def run(since_days, dry, only=None):
+    if dry:
+        return _run_locked(since_days, dry, only)
+    with ms.locked(timeout=60):
+        return _run_locked(since_days, dry, only)
 
 
 def pending_count():
@@ -234,17 +267,15 @@ def cmd_list():
 
 
 def cmd_mark(ids, status):
-    items = [json.loads(l) for l in open(INBOX) if l.strip()]
-    hit = 0
-    for i in items:
-        if i["id"] in ids:
-            i["status"] = status
-            hit += 1
-    tmp = f"{INBOX}.{os.getpid()}.tmp"
-    with open(tmp, "w") as f:
+    with ms.locked(timeout=60):
+        with open(INBOX) as f:
+            items = [json.loads(l) for l in f if l.strip()]
+        hit = 0
         for i in items:
-            f.write(json.dumps(i, ensure_ascii=False) + "\n")
-    os.replace(tmp, INBOX)
+            if i["id"] in ids:
+                i["status"] = status
+                hit += 1
+        write_inbox(items)
     print(f"{hit} marcada(s) como {status}")
 
 

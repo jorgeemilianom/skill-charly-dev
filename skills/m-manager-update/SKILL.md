@@ -1,6 +1,6 @@
 ---
 name: m-manager-update
-description: "Refreshes an existing client's Business/<cliente>/: shows current content, appends new context/notes, and can update the optional repos:/jira_key: manifest. Never touches credentials.md content — that stays manual, edited outside the conversation. Delegated to by /m-manager for 'update <cliente>' or a bare client name matching an existing folder."
+description: "Use /m-manager-update to refresh an existing Business/<cliente> context and its optional repo/tracker manifest; leave credentials manual."
 allowed-tools: Bash Read Write
 ---
 
@@ -55,7 +55,7 @@ if `context.md` is long — summarize, then offer to show the full file on reque
 
 Ask what the user wants to do. Typical options (don't force this list — take whatever they describe):
 - Agregar una nota nueva al contexto (se agrega con fecha, no se pisa lo existente).
-- Actualizar el manifiesto opcional (`repos:` / `jira_key:` / `jira_epic:` / `exec: ssh` en
+- Actualizar el manifiesto opcional (`repos:` / `project_key:` / `epic_key:` / `exec: ssh` en
   `client.md`) — crear el archivo si no existía y el usuario ahora quiere agregarlo. Si agrega
   `exec: ssh` a un cliente que ya tenía otros campos, preservarlos — nunca pisar el manifiesto entero.
 - Cualquier otro archivo suelto que quiera agregar o editar dentro de la carpeta.
@@ -73,7 +73,7 @@ conversation, always.
   <note>
   ```
 - Manifest changes: read `client.md` if it exists, merge in the requested change, write back the same
-  `repos:` / `jira_key:` front-matter shape used by `/m-manager-create`.
+  `repos:` / `project_key:` front-matter shape used by `/m-manager-create`.
 - Anything else the user asked for, applied literally.
 
 Confirm the diff/summary of what changed before writing, same as any other local file write.

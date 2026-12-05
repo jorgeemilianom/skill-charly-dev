@@ -1,6 +1,6 @@
 ---
 name: m-manager-digest
-description: "Read-only consolidated digest across everything — dev tickets, sprint health, and all clients — composed from /m-dev-status and /m-manager-status rather than duplicating their logic. Built to be the payload of a scheduled weekly routine so status stops being purely pull-based (today nothing surfaces unless explicitly asked), but works identically run on demand. Use for 'manager digest' or 'digest'. Delegated to by /m-manager for the 'digest' subcommand."
+description: "Use /m-manager-digest for a read-only combined digest of development tickets, sprint health, and client status."
 allowed-tools: Bash Read
 ---
 
@@ -32,7 +32,7 @@ instructions as written:
 /m-manager-status
 ```
 
-If any one fails (e.g. no active sprint, a client has no Jira tracking), that's an expected, normal
+If any one fails (e.g. no active sprint, a client has no ticket tracking), that's an expected, normal
 outcome for that section, not a reason to abort the whole digest — continue with the rest.
 
 Also read the latest infra sweep, if `/m-infra-clean` has run (by its weekly cron or by hand) — no

@@ -1,6 +1,6 @@
 ---
 name: m-dev-migration
-description: "Runs the backend-api DB migration workflow: checks pending migrations, creates a new migration file, reviews the up/down SQL for safety, and runs it only after explicit authorization. Use for 'PROJ-XXX migration' or when a ticket requires a schema change. Delegated to by /m-dev when migration is detected or requested."
+description: "Use /m-dev-migration <ticket> for SQL migration work: inspect pending migrations, create up/down files, validate, and run with authorization."
 allowed-tools: Bash Read Write
 ---
 

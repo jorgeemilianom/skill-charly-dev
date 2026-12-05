@@ -219,6 +219,10 @@ def build_ctx(repos=(), clients=(), topics=(), text="", universal=True):
 
 def rank(ctx, kinds=KINDS, min_score=0.3):
     out = []
+    try:
+        rule_stats = ms.read_json("evidence/rule_stats.json", default={})
+    except ms.MemoryCorrupt:
+        rule_stats = {}
     for kind in kinds:
         try:
             items = ms.read_json(FILES[kind])[kind]
@@ -237,10 +241,21 @@ def rank(ctx, kinds=KINDS, min_score=0.3):
             live = e.get("source") == "live_correction"
             rec = 0.7 if age is None else max(0.85 if live else 0.5, 0.5 ** (age / 365))
             score = base * m * rec + 0.05 * min(e.get("reinforced_count", 0), 3)
+            feedback = {"sessions": 0, "corrections": 0, "adjustment": 0}
+            if kind == "rules" and isinstance(rule_stats, dict) and isinstance(rule_stats.get(e.get("id")), dict):
+                stats = rule_stats[e["id"]]
+                sessions = len(set(stats.get("sessions_injected", [])))
+                corrections = len(set(stats.get("violations", [])))
+                adjustment = 0
+                if sessions >= 5:
+                    adjustment = -min(0.12, 0.04 * corrections) if corrections >= 2 else (0.03 if not corrections else 0)
+                score += adjustment
+                feedback = {"sessions": sessions, "corrections": corrections, "adjustment": adjustment}
             if ctx["text"]:
                 score += 0.2 * overlap(ctx["text"], text_of(kind, e))
             if score >= min_score:
-                out.append({"kind": kind, "score": round(score, 3), "effective_confidence": round(base * rec, 2), "entry": e})
+                out.append({"kind": kind, "score": round(score, 3), "effective_confidence": round(base * rec, 2),
+                            "feedback": feedback, "entry": e})
     out.sort(key=lambda x: -x["score"])
     return out
 
@@ -249,7 +264,10 @@ def entry_line(item):
     e, kind = item["entry"], item["kind"]
     tags = ",".join(e.get("tags") or []) or "universal"
     if kind == "rules":
-        return f"- [{e['id']} · conf {item['effective_confidence']} · {tags}] {e['rule']}"
+        feedback = item.get("feedback") or {}
+        signal = (f" · correcciones similares {feedback['corrections']}/{feedback['sessions']} sesiones"
+                  if feedback.get("sessions", 0) >= 5 else "")
+        return f"- [{e['id']} · conf {item['effective_confidence']} · {tags}{signal}] {e['rule']}"
     if kind == "mistakes":
         return f"- [{e.get('ticket')} · {tags}] {e['description']}"
     if kind == "patterns":

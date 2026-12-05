@@ -1,6 +1,6 @@
 ---
 name: m-infra-clean
-description: "Maintenance sweep over the registered infrastructure (VPS/servers listed in Business/): read-only audit of logs, access (SSH config, keys, logins, failed attempts, firewall, ports), anomalies (load, OOM, processes from /tmp, suspicious crons, unexpected outbound connections, config drift vs the previous run), vulnerabilities (pending security updates, reboot, outdated runtimes, TLS expiry) and DB backups — then a fix plan where every state-changing action runs only after explicit authorization, and only on infra we maintain (audit-only clients get findings as a commercial proposal, never fixes). Writes a dated report under Business/, proposes [Tech debt] Jira tickets for high findings, and can install a weekly read-only cron that /m-manager-digest picks up. Use for '/m-infra-clean', '/m-infra-clean <alias|cliente|all>', '/m-infra-clean inventory', '/m-infra-clean cron'."
+description: "Use /m-infra-clean for read-only audits of registered VPS infrastructure, access, logs, anomalies, security, and backups; propose authorized repairs."
 allowed-tools: Bash Read Write
 ---
 
@@ -27,9 +27,9 @@ host inventory only), or `cron` (install/review the weekly read-only collection)
 - **Scope decides what's allowed per host** (inventory field `scope`):
   - `maintained` — we fix (with OK) and file tickets.
   - `audit-only` — client infra without a maintenance contract: report only, never fix, never file
-    Jira tickets; findings feed a commercial proposal.
+    tickets; findings feed a commercial proposal.
   - `excluded` — decommissioned or out of scope: never connect.
-- Never paste raw collector output into chat or Jira — it's stored redacted under `memory/infra/`;
+- Never paste raw collector output into chat or tickets — it's stored redacted under `memory/infra/`;
   surface the evaluated findings, and quote raw lines only as targeted evidence.
 - Hardening that can lock us out (disable SSH password auth, enable a firewall, change SSH port,
   revoke keys) is **never** executed by this skill — it always becomes a ticket with a rollback plan
@@ -206,13 +206,13 @@ Execution, per authorized fix:
 Anything not in the catalog (hardening, version upgrades of runtimes, service config changes) →
 Step 6, not improvised here.
 
-## Step 6 — Jira (maintained hosts only)
+## Step 6 — Tickets (maintained hosts only)
 
 For `alta` findings still open after Step 5, plus anything excluded from the catalog that needs work:
 
 1. Search for an open ticket on the same host/theme first
-   (`jira-search.py --json query "project = <PROJECT_KEY> AND statusCategory != Done AND summary ~ \"<alias>\""`,
-   piped through `scripts/jira_trim.py`) — add a comment to it instead of creating a duplicate.
+   (`python3 "$WS/scripts/projects.py" search --text "<alias>"`, ignoring rows in a done state) — add a
+   comment to it (`projects.py comment`) instead of creating a duplicate.
 2. Otherwise draft one ticket per host (or per theme across hosts), summary
    `[Tech debt] <cliente/infra> — <tema>`, description = the findings table rows + the report path.
 3. Create/comment **only after the user confirms** the draft.
@@ -220,20 +220,19 @@ For `alta` findings still open after Step 5, plus anything excluded from the cat
 Never file tickets for `audit-only` hosts — offer instead to append the findings to that client's
 proposal notes via `/m-manager-update <cliente>`.
 
-## Step 7 — Weekly read-only cron (`cron` argument, or offered once after the first full run)
+## Step 7 — Daily read-only cron (`cron` argument, or offered once after the first full run)
 
-`run.sh all --cron` collects every `local`/`key` host, refreshes `memory/infra/last-run.json` (read by
-`/m-manager-digest`; a host whose last collection is older than 4 days is flagged as stale) and, if
-`INFRA_NOTIFY_WEBHOOK` is set in `config.sh`, POSTs a summary to it on every run (same fields as a
-deploy notification — `project`, `status` (`failure` when there are high findings, errors or stale
-hosts), `commit` (run timestamp), `actor` — plus `message` with the readable summary). It never fixes
-anything and never touches password hosts.
+`run.sh all` collects every `local`, `key`, and `key-restricted` Linux host, refreshing
+`memory/infra/last-run.json`. The daily WhatsApp report is sent later by `scripts/daily_summary.py`.
+`key-restricted` uses a dedicated per-host key whose `authorized_keys` entry has `restrict` and a
+forced command for an installed copy of `collect.sh`. After modifying `collect.sh`, redeploy that
+copy before relying on new checks. The cron never uses passwords and never fixes findings.
 
 1. Read the current crontab and check the host's timezone (`timedatectl` / `/etc/timezone`). Cron uses
    the host's local time: convert the user's desired local hour and say so explicitly, including
    whether a DST change will shift it.
 2. Propose the exact line, e.g.:
-   `30 11 * * 1 <WS>/skills/m-infra-clean/run.sh all --cron >> <WS>/memory/infra/cron.log 2>&1 # m-infra-clean: relevamiento semanal de solo lectura`
+   `30 5 * * * <WS>/skills/m-infra-clean/run.sh all >> <WS>/memory/infra/cron.log 2>&1 # harness: relevamiento diario de infra, 05:30 ART`
 3. Install only after confirmation, appending to the existing crontab (never overwrite it):
    `(crontab -l; echo '<línea>') | crontab -`, then `crontab -l | tail -3` to verify.
 

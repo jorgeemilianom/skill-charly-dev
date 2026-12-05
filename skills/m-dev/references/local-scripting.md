@@ -1,7 +1,7 @@
 # Local Scripting — Build a Project Toolbox Over Time
 
 `scripts/local/` is a growing, per-project toolbox of small scripts this skill family writes for
-itself. It's gitignored — unlike `scripts/jira-communication/` (shared, tracked upstream), these are
+itself. It's gitignored — unlike the tracked helpers in `scripts/` (e.g. `projects.py`), these are
 local shortcuts specific to this project's quirks. The goal: stop re-deriving the same multi-step
 procedure from scratch every session, and stop spending tokens reading/reasoning through it each time.
 
@@ -38,7 +38,7 @@ right and would rather not redo that work next time.
 1. Write it to `scripts/local/<descriptive-name>.<sh|py>`.
 2. Prefer plain `bash` for shell orchestration. For anything needing Python libraries, use
    `#!/usr/bin/env -S uv run --script` with PEP 723 inline `dependencies` (same convention as the
-   vendored `jira-communication` scripts) so it stays self-contained — no separate install step.
+   tracked `scripts/projects.py` client) so it stays self-contained — no separate install step.
 3. Make it take arguments — a script hardcoded to one ticket ID is a one-off, not a tool.
 4. `chmod +x` it.
 5. Register it in `scripts/local/MANIFEST.json`:
@@ -55,5 +55,5 @@ right and would rather not redo that work next time.
    }
    ```
 6. Mention it briefly to the user (one line — this is local, reversible, no external side effect, so it
-   doesn't need authorization the way a Jira write or a push does): "Guardé esto como script en
+   doesn't need authorization the way a ticket write or a push does): "Guardé esto como script en
    `scripts/local/` para no repetirlo la próxima vez."

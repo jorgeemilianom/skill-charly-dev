@@ -1,6 +1,6 @@
 ---
 name: m-manager-exec
-description: "Executes a development or operational task directly on a client's remote infrastructure (SSH/VPS) instead of a local git+Jira flow. Loads Business/<cliente>/Agent.md as the authoritative connection/deploy playbook when present; otherwise bootstraps one collaboratively and generates only the connection script actually needed. Never prints credentials in chat — resolves secrets via session-scoped environment variables the user sets themselves. Read-only checks run freely; anything that mutates remote state (deploy, restart, write) requires explicit authorization first, every time. Delegated to by /m-manager's Phase 2 when a client requirement needs infra execution, or directly via '<cliente> exec <task>'."
+description: "Use /m-manager-exec for authorized work on a client VPS/SSH infrastructure using its Business/<cliente>/Agent.md playbook."
 allowed-tools: Bash Read Write
 ---
 
@@ -11,10 +11,10 @@ Execute the task for: **$ARGUMENTS**
 `$ARGUMENTS` is `<cliente> <task description>`.
 
 Distinct from `/m-dev`: this is for clients whose work doesn't live in a local repo under `projects/`
-tracked with Jira branches/PRs — it happens directly on the client's own infrastructure (a VPS, a
+tracked with tickets/branches/PRs — it happens directly on the client's own infrastructure (a VPS, a
 shared host, a remote Windows box), reached over SSH/SFTP. If `client.md` has a `repos:` entry pointing
 at a local checkout for the task at hand, this is the wrong skill — that's `/m-dev`. A client can have
-both (e.g. a Jira epic for tracking *and* `exec: ssh` for where the actual work happens) — check what
+both (e.g. an epic for tracking *and* `exec: ssh` for where the actual work happens) — check what
 the specific task touches, not just what the client has.
 
 ## Non-negotiable rules (from `Business/Agent.md`, apply throughout, no exceptions)
@@ -92,11 +92,11 @@ with the user before writing, same as any other `Business/` write.
 If a helper script was generated, save it under `Business/<cliente>/scripts/` and reference its path
 from the new `Agent.md`.
 
-Record `exec: ssh` in `client.md` (create it if missing, preserve any existing `jira_key:` /
-`jira_epic:` fields) so `/m-manager` routes future requests for this client here without asking again:
+Record `exec: ssh` in `client.md` (create it if missing, preserve any existing `project_key:` /
+`epic_key:` fields) so `/m-manager` routes future requests for this client here without asking again:
 ```yaml
 ---
-jira_epic: <existing value, if any>
+epic_key: <existing value, if any>
 exec: ssh
 ---
 ```
@@ -152,5 +152,5 @@ session-scoped credential env vars now, if they haven't been already.
 - `/m-manager` Phase 2 — routes here when a requirement needs infra execution instead of local
   development or a business note
 - `/m-manager-create` — Step 2 also asks whether a new client works this way and records `exec: ssh`
-- `/m-dev` — the other execution path, for clients with a local repo under `projects/` and a Jira ticket
+- `/m-dev` — the other execution path, for clients with a local repo under `projects/` and a ticket
   loop; not used here

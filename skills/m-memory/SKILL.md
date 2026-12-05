@@ -1,6 +1,6 @@
 ---
 name: m-memory
-description: "Maintenance and inspection of the harness memory (memory/) and of the agent's own state (memory/cognition.json: experiences, goals, beliefs): health stats and schema validation, ranked queries by repo/client/topic, backups and restore, and the periodic consolidation pass — merge semantic duplicates (including across languages), archive stale retrospective rules, fix orphan tags, and propose promoting mature rules into the owning repo's CLAUDE.md. Every change goes through scripts/memory_store.py (locked, atomic, reversible). Use for '/m-memory', '/m-memory stats', '/m-memory query <repo|cliente> [texto]', '/m-memory consolidate', '/m-memory backup', '/m-memory restore <archivo>', or when the SessionStart digest says a consolidation is overdue and the user agrees."
+description: "Use /m-memory for stats, ranked queries, backups, restore, and consolidation of harness memory and agent cognition. Writes use memory_store.py."
 allowed-tools: Bash Read Write Edit
 ---
 

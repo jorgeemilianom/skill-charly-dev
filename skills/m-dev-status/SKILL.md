@@ -1,6 +1,6 @@
 ---
 name: m-dev-status
-description: "Read-only status check — no workflow started, no side effects. Use for 'PROJ-XXX status' (single ticket: branches, commits, PR state), 'status' (all active tickets across the workspace), 'epic <EPIC_KEY>' (rollup of every ticket under an epic), or 'sprint' (current sprint health). Delegated to by /m-dev for the 'status' subcommand."
+description: "Use /m-dev-status for read-only status of a ticket, all active tickets, an epic, or a sprint."
 allowed-tools: Bash Read
 ---
 
@@ -41,13 +41,13 @@ gh pr list --search "<TICKET_ID>" --json state,url,title --state all 2>/dev/null
 `worklog_total_seconds` for free, worth folding into the output line below, still no separate call for
 just the title:
 ```bash
-uv run $JIRA_SKILL/utility/jira-qa-gather.py --json "<TICKET_ID>" | python3 "$WS/scripts/jira_trim.py"
+python3 "$PROJECTS_CLI" get "<TICKET_ID>"
 ```
 Skip this call entirely when a snapshot already has the summary — this check is meant to stay fast.
 
 Output format — exactly 6 lines, no markdown:
 ```
-PROJ-XXX | <summary from snapshot or Jira title>
+PROJ-XXX | <summary from snapshot or ticket title>
 Repos: <which repos have an active branch>  |  PR: <url or "no creado">  |  Estado PR: <open|changes_requested|approved|merged|none>
 Commits: <N commits total>  |  Cambios sin commitear: <yes/no>  |  Tiempo logueado: <from worklog_total_seconds if fetched, omit segment otherwise>
 Próximo paso: <next_step from snapshot or inferred>
@@ -104,12 +104,11 @@ while [ "$WS" != "/" ] && { [ ! -f "$WS/CLAUDE.md" ] || [ ! -f "$WS/config.examp
 [ -f "$WS/CLAUDE.md" ] || WS="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 source "$WS/scripts/workspace-env.sh"
 
-uv run $JIRA_SKILL/core/jira-search.py --json query "parent = <EPIC_KEY> ORDER BY status, updated DESC" \
-  --fields key,summary,status,updated
+python3 "$PROJECTS_CLI" search --parent <EPIC_KEY> --order updated_desc --limit 200
 ```
 
-(`--fields` is required here — without it, `updated` isn't included in the response, and the
-staleness check below needs it.)
+(Each line is `KEY | estado | tipo | prioridad | asignado | upd YYYY-MM-DD | resumen`; the `upd` date
+is what the staleness check below needs. `--json` adds `state_category` for the breakdown.)
 
 From the results, compute: total count, breakdown by status category (Done / In Progress / To Do), and
 flag any `In Progress` ticket whose `updated` field is more than 3 days old — that's a real signal
@@ -129,25 +128,7 @@ while [ "$WS" != "/" ] && { [ ! -f "$WS/CLAUDE.md" ] || [ ! -f "$WS/config.examp
 [ -f "$WS/CLAUDE.md" ] || WS="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 source "$WS/scripts/workspace-env.sh"
 
-# Discover and cache the board ID for this project — boards essentially never change, no need to
-# re-query every time
-if [ -f "$WS/memory/board.json" ]; then
-  BOARD_ID=$(jq -r '.id' "$WS/memory/board.json")
-else
-  uv run $JIRA_SKILL/workflow/jira-board.py --json list | python3 -c "
-import json, sys
-sys.path.insert(0, '$WS/scripts')
-from memory_store import locked, write_json_atomic
-boards = json.load(sys.stdin)
-match = next((b for b in boards if b.get('location', {}).get('projectKey') == '$PROJECT_KEY'), None) or (boards[0] if boards else None)
-if match:
-    with locked():
-        write_json_atomic('board.json', {'id': match['id'], 'name': match['name']})
-    print(match['id'])
-"
-fi
-
-uv run $JIRA_SKILL/workflow/jira-sprint.py --json current "$BOARD_ID"
+python3 "$PROJECTS_CLI" sprints --status active
 ```
 
 If no active sprint: report that plainly and stop — not every project runs sprints continuously, this
@@ -155,8 +136,7 @@ isn't an error.
 
 If there is one, get its issues and compute the same breakdown as the epic check:
 ```bash
-uv run $JIRA_SKILL/workflow/jira-sprint.py --json issues "<SPRINT_ID from current, above>" \
-  --fields key,summary,status,updated
+python3 "$PROJECTS_CLI" search --sprint active --order updated_desc --limit 200
 ```
 
 ```
