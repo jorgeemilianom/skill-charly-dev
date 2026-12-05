@@ -1,6 +1,6 @@
 # Business/
 
-Client context for the skill: one subfolder per client, e.g. `Business/the-product/`.
+Client context for the skill: one subfolder per client, e.g. `Business/QuintaApp/`.
 
 This is separate from `memory/` — `memory/` holds ticket-level operational history (assessments,
 snapshots, learnings); `Business/<cliente>/` holds stable, client-level knowledge (business context,
@@ -18,37 +18,37 @@ project key or `jira_epic` for an epic inside an existing project):
 
 ```yaml
 ---
-repos: [backend-api, frontend-app]
-jira_key: PROJ
+repos: [QuintaApp-Api, QuintaApp-Frontend]
+jira_key: MSOF
 ---
 ```
 ```yaml
 ---
-jira_epic: PROJ-304
+jira_epic: MSOF-304
 ---
 ```
 
-`/dev` offers to write this the first time it needs to ask which client a repo belongs to — decline
+`/m-dev` offers to write this the first time it needs to ask which client a repo belongs to — decline
 and it just asks again next time. It's never required.
 
-Credentials/confidential fields are never filled in through chat — `/manager-create` leaves them as a
+Credentials/confidential fields are never filled in through chat — `/m-manager-create` leaves them as a
 placeholder file for you to complete by hand outside the conversation.
 
 ## `Agent.md` — if you already have an operational manual
 
 If you drop an `Agent.md` here (root) and/or inside a specific `Business/<cliente>/Agent.md`, it's
-treated as **authoritative** by `/manager`, `/manager-create`, and `/manager-update` — its rules
+treated as **authoritative** by `/m-manager`, `/m-manager-create`, and `/m-manager-update` — its rules
 override the generic conventions in this file, and its existing file structure (whatever it is) is
 respected as-is rather than overwritten with `context.md`/`client.md`/`credentials.md`. See "Respect
-`Business/Agent.md` when present" in `skills/manager/SKILL.md` for exactly what that means (client
+`Business/Agent.md` when present" in `skills/m-manager/SKILL.md` for exactly what that means (client
 isolation, never printing secrets, and keeping the repo itself in sync without mixing clients in one
 commit — never letting this content land in the public `skill-charly-dev` repo).
 
 ## How folders get here
 
-- `/manager-create <cliente>` — bootstraps a new client folder interactively.
-- `/manager-update <cliente>` — refreshes an existing one.
-- `/dev` triggers `/manager-create` automatically the first time it works on a repo with no client
+- `/m-manager-create <cliente>` — bootstraps a new client folder interactively.
+- `/m-manager-update <cliente>` — refreshes an existing one.
+- `/m-dev` triggers `/m-manager-create` automatically the first time it works on a repo with no client
   association found under `Business/`.
 
 ## Git
@@ -56,6 +56,6 @@ commit — never letting this content land in the public `skill-charly-dev` repo
 This folder's real content is **gitignored** — only this README is tracked, so a fresh clone gets an
 empty `Business/` ready to populate. Versioning what you put here (one shared private repo, one repo
 per client, or nothing versioned at all) is entirely up to you — the skill never assumes a particular
-VCS layout. If it is a repo, `/manager` and siblings keep it in sync (fetch before relying on it,
+VCS layout. If it is a repo, `/m-manager` and siblings keep it in sync (fetch before relying on it,
 commit/push with your explicit go-ahead, scoped to one client per commit) — see "Keeping `Business/`
-in sync" in `skills/manager/SKILL.md`.
+in sync" in `skills/m-manager/SKILL.md`.
