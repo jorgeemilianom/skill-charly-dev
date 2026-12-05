@@ -54,6 +54,16 @@
             "timeout": 30
           }
         ]
+      },
+      {
+        "matcher": "Read|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/scripts/secret_guard.py\"",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "Stop": [

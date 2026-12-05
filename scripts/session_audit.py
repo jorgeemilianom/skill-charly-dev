@@ -20,13 +20,19 @@ Uso: session_audit.py [--days 7] [--save] [--json]
 import argparse
 import collections
 import glob
+import hashlib
 import json
 import os
 import re
+import subprocess
+import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-WS = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+from live_ws import live_ws  # noqa: E402
+
+WS = live_ws()
 OUT_DIR = os.path.join(WS, "memory", "evidence", "session_audit")
 
 # clase de error → (regex sobre el mensaje de error, remedio que ya existe)
@@ -45,21 +51,45 @@ KNOWN = {
     "modulo-python": (r"ModuleNotFoundError|ERR_MODULE_NOT_FOUND", "uv run --with <pkg> / dependencias del script"),
     "timeout": (r"timed out|Terminated|Command timed out", "Monitor o run_in_background para esperas largas"),
     "interrumpido": (r"Tool call interrupted|session ended before", "reanudación: revisar estado antes de repetir"),
+    "ssh-rechazado": (r"Permission denied \(publickey", "scripts/access.py find <ip|cliente> y access.py exec: no probar claves a ciegas"),
+    "schema-no-cargado": (r"schema was not sent to the API", "ToolSearch select:<Tool> antes de usar una herramienta diferida (Monitor, etc.)"),
+    "regex-enmascarado": (r"exceeds complexity limits", "no enmascarar secretos con grep/sed: `| python3 scripts/access.py redact`"),
+    "projects-usuario": (r"Usuario not found|requiere un usuario en sesi", "projects.py: assignee por nombre/id, no 'me' ni email"),
 }
 BARE_YES = re.compile(r"^\s*(s[ií]+|sisi|dale|ok|okay|avanz[aá]|avancemos|seg[uú]i|continu[aá]|listo|perfecto|"
                       r"adelante|hacelo)\b[\s,.!]*(\S+\s*){0,6}$", re.I)
 AUTONOMY = re.compile(r"no (me )?dejes pendientes|no qu?i+u?ero que dejes|avanz\w* con todo|hasta (prod|deploy|despleg)|"
                       r"todo hasta|no te bloquees", re.I)
+# cierre de una corrida que no hizo nada (prompt recurrente/autónomo que redescubre el mismo estado)
+NOOP = re.compile(r"^(No (tomé|hay|deployé|hice)|Nada (que|para)|Sin (cambios|tickets))|NADA ACCIONABLE|no hay (ning[uú]n )?ticket para", re.I | re.M)
+DID = re.compile(r"pero s[ií]|(?<!no )(?<!ni )(instal[eé]|deploy[eé]\b|desplegu[eé]|merge[eé]|levant[eé] (el )?ticket|cre[eé] (el )?ticket)", re.I)
 RESTART = re.compile(r"^(Orca restarted|Your response above was cut off)")
 COMPACT = re.compile(r"^This session is being continued")
 NOISE = re.compile(r"^(<|Base directory for this skill|Name this chat|Sos un agente|\[Image|Stop hook feedback|Caveat:)")
 
 
-def transcripts(days, ws=WS):
-    proj = os.path.expanduser("~/.claude/projects/" + ws.replace("/", "-"))
+def project_dirs(ws=WS, worktrees=True):
+    """Carpetas de transcripts del workspace y, con worktrees=True, de los worktrees hermanos (las corridas
+    autónomas corren en worktrees y antes quedaban fuera de la auditoría). Excluye los de delegación."""
+    base = os.path.expanduser("~/.claude/projects/")
+    dirs = {base + ws.replace("/", "-")}
+    if worktrees:
+        try:
+            out = subprocess.run(["git", "-C", ws, "worktree", "list", "--porcelain"], capture_output=True,
+                                 text=True, timeout=5).stdout
+            parents = {os.path.dirname(l[9:]) for l in out.splitlines() if l.startswith("worktree ")}
+        except (OSError, subprocess.SubprocessError):
+            parents = set()
+        for par in parents:
+            if par.rstrip("/") != os.path.dirname(ws.rstrip("/")):
+                dirs |= set(glob.glob(base + par.replace("/", "-") + "-*"))
+    return sorted(d for d in dirs if os.path.isdir(d) and "worktrees-delegate" not in d)
+
+
+def transcripts(days, ws=WS, worktrees=True):
     cutoff = time.time() - days * 86400
-    return sorted((p for p in glob.glob(os.path.join(proj, "*.jsonl")) if os.path.getmtime(p) >= cutoff),
-                  key=os.path.getmtime)
+    return sorted((p for d in project_dirs(ws, worktrees) for p in glob.glob(os.path.join(d, "*.jsonl"))
+                   if os.path.getmtime(p) >= cutoff), key=os.path.getmtime)
 
 
 def user_text(content):
@@ -85,15 +115,32 @@ def cmd_key(cmd):
     return None
 
 
-def audit(days, ws=WS):
+def known_secrets():
+    """Secretos de Business/ vía access.py (solo para contar fugas; nunca se imprimen)."""
+    try:
+        import access
+        return access.all_secrets()
+    except Exception:  # sin Business/ o parser roto: la auditoría sigue sin este chequeo
+        return []
+
+
+def audit(days, ws=WS, worktrees=True):
     R = {"sessions": 0, "user_msgs": 0, "bare_yes": 0, "autonomy_asks": 0, "autonomy_repeat_sessions": 0,
          "resumes": 0, "compactions": 0, "errors": collections.Counter(), "unknown_errors": collections.Counter(),
          "cmd": collections.Counter(), "cmd_sessions": collections.defaultdict(set),
-         "out_chars": collections.Counter(), "heavy": [], "pause_samples": []}
-    for path in transcripts(days, ws):
+         "out_chars": collections.Counter(), "heavy": [], "pause_samples": [],
+         "recurring": collections.defaultdict(list), "leaks": []}
+    secrets = known_secrets()
+    for path in transcripts(days, ws, worktrees):
         sid = os.path.basename(path)[:8]
         R["sessions"] += 1
         last_asst, autonomy_here, tools, turns, cache = "", 0, {}, 0, 0
+        first_prompt, final_text = None, ""
+        if secrets:
+            body = open(path, errors="replace").read()
+            n = sum(body.count(x) for x in secrets)
+            if n:
+                R["leaks"].append((n, sid))
         for line in open(path, errors="replace"):
             try:
                 d = json.loads(line)
@@ -105,7 +152,7 @@ def audit(days, ws=WS):
                 cache += (m.get("usage") or {}).get("cache_read_input_tokens", 0)
                 for c in m.get("content") or []:
                     if c.get("type") == "text" and c.get("text", "").strip():
-                        last_asst = c["text"].strip()
+                        last_asst = final_text = c["text"].strip()
                     elif c.get("type") == "tool_use":
                         tools[c["id"]] = (c["name"], c.get("input") or {})
                         if c["name"] == "Bash":
@@ -144,6 +191,8 @@ def audit(days, ws=WS):
                 if not t or NOISE.match(t):
                     continue
                 R["user_msgs"] += 1
+                if first_prompt is None:
+                    first_prompt = t
                 if AUTONOMY.search(t):
                     R["autonomy_asks"] += 1
                     autonomy_here += 1
@@ -157,7 +206,12 @@ def audit(days, ws=WS):
         if autonomy_here >= 2:
             R["autonomy_repeat_sessions"] += 1
         R["heavy"].append((cache, turns, sid))
+        if first_prompt:
+            key = hashlib.sha1(first_prompt[:500].encode()).hexdigest()[:8]
+            R["recurring"][key].append({"sid": sid, "cache": cache, "turns": turns, "noop": bool(NOOP.search(final_text[:600]) and not DID.search(final_text[:600])),
+                                        "prompt": first_prompt[:70].replace("\n", " ")})
     R["heavy"] = sorted(R["heavy"], reverse=True)[:5]
+    R["recurring"] = {k: v for k, v in R["recurring"].items() if len(v) >= 3}
     return R
 
 
@@ -182,6 +236,19 @@ def render(R, days):
     L += [f"- {k} — {v} usos en {ns} sesiones" for ns, v, k in rep[:20]]
     L += ["", "## Comandos con más salida (costo de contexto, chars)"]
     L += [f"- {v:,} {k}" for k, v in R["out_chars"].most_common(8)]
+    if R["leaks"]:
+        L += ["", f"## ⚠ Secretos de Business/ visibles en {len(R['leaks'])} transcript(s)",
+              "Salieron por cat/sed/grep de credentials.md o por un enmascarado que no matcheó. Remedio: "
+              "`scripts/access.py` (find/exec/pwfile/redact); considerar rotar los afectados."]
+        L += [f"- {sid}: {n} aparición(es)" for n, sid in sorted(R["leaks"], reverse=True)[:8]]
+    if R["recurring"]:
+        L += ["", "## Prompts recurrentes (corridas programadas)"]
+        for k, runs in R["recurring"].items():
+            noop = [r for r in runs if r["noop"]]
+            waste = sum(r["cache"] for r in noop)
+            L.append(f"- «{runs[0]['prompt']}…» — {len(runs)} corridas, {len(noop)} sin acción "
+                     f"({waste/1e6:.1f}M tokens de cache). Si hay pre-chequeo mecánico (p. ej. scripts/sprint_triage.py), "
+                     "que la corrida lo ejecute primero y corte con código 3.")
     L += ["", "## Sesiones más pesadas (cache read)"]
     L += [f"- {sid}: {c/1e6:.1f}M tokens en {t} turnos" for c, t, sid in R["heavy"]]
     if R["pause_samples"]:
@@ -195,11 +262,13 @@ def main():
     ap.add_argument("--days", type=int, default=7)
     ap.add_argument("--save", action="store_true")
     ap.add_argument("--json", action="store_true")
-    ap.add_argument("--workspace", default=WS, help="workspace cuyos transcripts leer (default: este)")
+    ap.add_argument("--workspace", default=WS, help="workspace cuyos transcripts leer (default: el vivo)")
+    ap.add_argument("--no-worktrees", action="store_true", help="no sumar los worktrees hermanos (corridas autónomas)")
     a = ap.parse_args()
-    R = audit(a.days, os.path.abspath(a.workspace))
+    R = audit(a.days, os.path.abspath(a.workspace), not a.no_worktrees)
     if a.json:
-        R2 = {k: (dict(v) if isinstance(v, collections.Counter) else v) for k, v in R.items() if k != "cmd_sessions"}
+        R2 = {k: (dict(v) if isinstance(v, (collections.Counter, collections.defaultdict)) else v)
+              for k, v in R.items() if k != "cmd_sessions"}
         print(json.dumps(R2, ensure_ascii=False, indent=1, default=list))
         return
     md = render(R, a.days)
@@ -211,6 +280,8 @@ def main():
     with open(out, "w") as f:
         f.write(md)
     top = ", ".join(f"{k} {v}" for k, v in R["errors"].most_common(3)) or "sin errores conocidos"
+    if R["leaks"]:
+        top = f"⚠ secretos en {len(R['leaks'])} transcript(s) · " + top
     print(f"auditoría: {R['bare_yes']}/{R['user_msgs']} pausas evitables · {R['autonomy_asks']} «no dejes pendientes» · "
           f"errores: {top} → {os.path.relpath(out, WS)}")
 

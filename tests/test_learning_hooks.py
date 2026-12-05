@@ -117,12 +117,36 @@ class SessionAudit(unittest.TestCase):
         ]
         with open(p, "w") as f:
             f.write("\n".join(json.dumps(r) for r in rows))
-        sa.transcripts = lambda days, ws=None: [p]
+        sa.transcripts = lambda days, ws=None, worktrees=True: [p]
+        sa.known_secrets = lambda: ["could not read Username"]  # sintético: cuenta como fuga
         R = sa.audit(7)
+        self.assertEqual(R["leaks"], [(1, os.path.basename(p)[:8])])
         self.assertEqual((R["bare_yes"], R["autonomy_asks"], R["resumes"]), (1, 1, 1))
         self.assertEqual(R["errors"]["git-credenciales"], 1)
         self.assertIn("git -c credential.helper=… (manual)", R["cmd"])
         self.assertIn("Pausas evitables", sa.render(R, 7))
+
+    def test_recurring_noop_runs(self):
+        import session_audit as sa
+        tmp = tempfile.mkdtemp()
+        finals = ["No tomé ningún ticket para desarrollar ni deployé nada.",
+                  "No hay ticket para desarrollar en esta corrida.",
+                  "No tomé ningún ticket para desarrollar, pero sí instalé uno que estaba listo.",
+                  "Tomé MSOF-1 y lo dejé en review."]
+        paths = []
+        for n, fin in enumerate(finals):
+            p = os.path.join(tmp, f"run{n}.jsonl")
+            with open(p, "w") as f:
+                f.write(json.dumps({"type": "user", "message": {"content": "Identifica los tickets del sprint"}}) + "\n")
+                f.write(json.dumps({"type": "assistant", "message": {"usage": {"cache_read_input_tokens": 1000},
+                                                                      "content": [{"type": "text", "text": fin}]}}) + "\n")
+            paths.append(p)
+        sa.transcripts = lambda days, ws=None, worktrees=True: paths
+        sa.known_secrets = lambda: []
+        R = sa.audit(7)
+        (runs,) = R["recurring"].values()
+        self.assertEqual([r["noop"] for r in runs], [True, True, False, False])
+        self.assertIn("2 sin acción", sa.render(R, 7))
 
 
 if __name__ == "__main__":
