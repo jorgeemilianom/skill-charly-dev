@@ -18,13 +18,13 @@ project key or `epic_key` for an epic inside an existing project):
 
 ```yaml
 ---
-repos: [QuintaApp-Api, QuintaApp-Frontend]
-jira_key: MSOF
+repos: [backend-api, frontend-app]
+project_key: PROJ
 ---
 ```
 ```yaml
 ---
-jira_epic: MSOF-304
+epic_key: PROJ-304
 ---
 ```
 

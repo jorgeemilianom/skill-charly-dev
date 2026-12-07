@@ -63,7 +63,7 @@ Make focused, minimal changes — only what the ticket asks for.
 - **Delegation is the default for bounded, verifiable work** (`/m-delegate`) — **decide it yourself, never ask the
   user whether to delegate**; just say in one line what went to Codex. Start of this phase: launch every
   item of the assessment's `delegation_plan` with `run_in_background` (one worktree each, `--base` = the
-  ticket branch, `--ticket <ID>`) and work on the design part meanwhile. Without an assessment, apply the
+  ticket branch, `--ticket <ID>`, `--validate "<cmd>"`) and work on the design part meanwhile. Without an assessment, apply the
   same rule when you're about to: investigate a specific code question, implement a focused change
   with acceptance criteria, write tests for a clear contract, repeat an edit, or scaffold after an
   existing pattern. Use `route_task.py` in observation mode for each candidate, record Claude's choice,
@@ -71,6 +71,8 @@ Make focused, minimal changes — only what the ticket asks for.
   `--context`; delegate when the result is cheap to verify
   and the repo allows worktrees (checkouts that serve production do not). When each one
   returns: review, integrate, `delegate.py review <id> --verdict …`, cleanup. Report in one line per item.
+  To locate or understand code during this phase, `delegate.py ask "<question>" --dir <worktree>` first
+  (read-only Codex) instead of chained Reads or an `Explore` subagent.
 - **Long work is split, never done by a single agent**: if the implementation is estimated above ~30 min (or
   `route_task.py` returns `split: true`), write an orchestration plan (subtasks ≤30 min, disjoint `scope`,
   explicit `deps`, `agent: auto`) and run `scripts/orchestrate.py run <plan>` (plan `base` = the ticket branch) with

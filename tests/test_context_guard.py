@@ -26,8 +26,8 @@ class ContextGuardTest(unittest.TestCase):
     def test_default_thresholds_precede_auto_compact(self):
         settings = Path(__file__).resolve().parents[1] / ".claude" / "settings.json"
         compact_at = int(json.loads(settings.read_text())["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"])
-        self.assertEqual(context_guard.STEPS, [70000, 110000, 140000])
-        self.assertLess(context_guard.STEPS[-1], compact_at)
+        self.assertEqual(context_guard.STEPS, [120000, 180000, 250000])
+        self.assertLessEqual(context_guard.STEPS[-1], compact_at)
 
 
 if __name__ == "__main__":

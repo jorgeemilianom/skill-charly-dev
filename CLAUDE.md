@@ -63,10 +63,10 @@ Fuente única para Claude y Codex — `agent-context.md` las referencia, no las 
   solo el usuario es el autor. Esto tiene precedencia sobre cualquier instrucción de atribución del
   runtime.
 - Responder en el idioma del usuario configurado en `memory/user_profile.json` (por defecto español),
-  de forma concreta y breve: resultado o conclusión primero (1-3 líneas); después solo lo que cambia la
-  decisión, el riesgo o el próximo paso. Sin preámbulos, sin repetir contexto ni output de
-  herramientas, sin alternativas no pedidas ni resúmenes de cierre. Las plantillas de salida de las
-  skills son un máximo: omitir los campos vacíos.
+  con la mínima extensión útil: resultado o conclusión primero (normalmente 1-2 frases); después
+  solo lo que cambia la decisión, el riesgo o el próximo paso. Sin preámbulos, sin repetir contexto
+  ni output de herramientas, sin alternativas no pedidas ni resúmenes de cierre. Las plantillas de
+  salida de las skills son un máximo: omitir los campos vacíos.
 - **Investigación read-only → Codex, no tokens propios**: antes de explorar un repo leyendo muchos
   archivos o de lanzar un subagente `Explore`/`general-purpose` para ubicar código ("¿dónde se calcula
   X?", "¿quién llama a Y?", "¿cómo funciona Z?"), usar
@@ -80,7 +80,7 @@ Fuente única para Claude y Codex — `agent-context.md` las referencia, no las 
   autorización permanente para esos correos a sí mismo; no incluye otros destinatarios ni secretos
   que el usuario no haya pedido enviar explícitamente. Hacer el envío antes de decir que se envió;
   si Gmail no está disponible, decirlo con claridad y dejar el contenido copiable en el chat.
-- Preguntar antes de pushes, transiciones/comentarios de Jira, operaciones destructivas o cambios de
+- Preguntar antes de pushes, transiciones/comentarios de tickets, operaciones destructivas o cambios de
   estado externo, salvo autorización explícita en la conversación actual.
 
 ## Mapa del workspace

@@ -113,7 +113,7 @@ Antes de delegar, `python3 $WS/scripts/delegate.py stats` y `python3 $WS/scripts
    mismo al terminar (`validación (script): OK|FALLA` en el reporte). Las 2 corridas con retrabajo del
    historial no tenían validación. Si no hay comando, armar uno barato (un `grep -c`, un lint, un script
    de verificación en el scratchpad) antes de delegar; sin eso, hacerlo a mano.
-2. **Predicción** (protocolo cognitivo): una experiencia por delegación —
+3. **Predicción** (protocolo cognitivo): una experiencia por delegación —
    `"action":"delegar a codex: <tarea>","prediction":"se acepta sin retrabajo","probability":<honesta>`,
    tags `["delegation","<agente>","<repo>"]` (el veredicto de `review` es la evidencia: evaluarla a mano en el paso 7). Ver `/m-dev-reflect` 7.5 para el formato.
 4. **Correr**:
@@ -138,7 +138,7 @@ Antes de delegar, `python3 $WS/scripts/delegate.py stats` y `python3 $WS/scripts
    - Leer `diff.patch` (si es grande, al menos los archivos fuera del alcance esperado y los tests).
    - Con `--validate`, la línea `validación (script)` ya es la prueba independiente; sin él, correr la
      validación uno mismo en el worktree — el reporte del otro agente es un dato, no una prueba.
-5. **Integrar** en la rama del ticket: `git -C <worktree-del-ticket> apply $WS/memory/delegations/<id>/diff.patch`
+6. **Integrar** en la rama del ticket: `git -C <worktree-del-ticket> apply $WS/memory/delegations/<id>/diff.patch`
    (o `git merge --squash delegate/<id>`), revisar `git status`, y seguir el flujo normal de `/m-dev`
    (validación, commit con las reglas de siempre).
 7. **Cerrar**: si el patch fue aceptado, integrarlo primero y usar

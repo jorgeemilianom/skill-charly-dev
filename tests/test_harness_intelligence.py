@@ -134,15 +134,14 @@ class HandoffFindingsTest(unittest.TestCase):
         self.assertIn("findings", delegate.SCHEMA["properties"])
         self.assertIn("findings", delegate.SCHEMA["required"])
         result = {"summary": "Revisión completa", "validation": {}, "open_questions": [],
-                  "findings": [{"file": "src/api.py", "line": 12, "claim": "Falta validar el token",
-                                "evidence": "La función acepta cualquier cadena", "confidence": 0.9}]}
-        meta = {"id": "demo", "agent": "codex", "status": "done", "dir": "/tmp", "diffstat": "sin cambios",
-                "usage_schema": 2, "usage": {"input": 0, "cached_input": 0, "output": 0}}
+                  "findings": ["src/api.py:12 — falta validar el token"]}
+        meta = {"id": "demo", "agent": "codex", "status": "done", "dir": "/tmp", "mode": "read",
+                "diffstat": "sin cambios", "usage_schema": 2, "usage": {"input": 0, "cached_input": 0, "output": 0}}
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             delegate.report(meta, result)
         self.assertIn("src/api.py:12", out.getvalue())
-        self.assertIn("Falta validar el token", out.getvalue())
+        self.assertIn("falta validar el token", out.getvalue())
 
 
 if __name__ == "__main__":
