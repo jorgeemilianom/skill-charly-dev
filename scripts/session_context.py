@@ -21,7 +21,10 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-ROOT = os.environ.get("CLAUDE_PROJECT_DIR") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# En un worktree de corrida autónoma memory/ está vacío (gitignored): leer y escribir la del workspace vivo.
+from live_ws import live_ws  # noqa: E402
+
+ROOT = live_ws(os.environ.get("CLAUDE_PROJECT_DIR") or os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MEM = os.path.join(ROOT, "memory")
 MAX_NOTE = 220  # chars per free-text note — the digest must stay small, it loads every session
 CONSOLIDATE_EVERY_DAYS = 14
@@ -175,6 +178,13 @@ def main():
     out += warnings()
     out += learning()
 
+    here = os.environ.get("CLAUDE_PROJECT_DIR") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if os.path.realpath(here) != os.path.realpath(ROOT):
+        # Worktree de corrida autónoma: sin esto cada corrida gastaba 2-4 llamadas en `ls config.sh`,
+        # `cat CLAUDE.local.md` y `cd /var/www/msoftia` para descubrir dónde están los datos.
+        out.insert(0, f"Worktree de corrida: config.sh, Business/, projects/, memory/ y CLAUDE.local.md (mapa de repos) "
+                      f"viven en {ROOT}. Los scripts del harness (projects.py, notify.sh, memory_*, sprint_triage, "
+                      f"access.py, workspace-env.sh) ya resuelven esa ruta solos: no hace falta `cd` ni buscarla.")
     print("[harness skill-charly-dev] Digest de memory/ (generado por scripts/session_context.py):")
     print("\n".join(out))
     if cog:

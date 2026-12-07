@@ -39,7 +39,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from text_similarity import words  # noqa: E402
 import cognition_model as cm  # noqa: E402
 
-ROOT = os.environ.get("CLAUDE_PROJECT_DIR") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# En un worktree de corrida autónoma memory/ está vacío (gitignored): leer y escribir la del workspace vivo.
+from live_ws import live_ws  # noqa: E402
+
+ROOT = live_ws(os.environ.get("CLAUDE_PROJECT_DIR") or os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MEM = os.path.join(ROOT, "memory")
 LOCK = os.path.join(MEM, ".lock")
 BACKUPS = os.path.join(MEM, ".backups")

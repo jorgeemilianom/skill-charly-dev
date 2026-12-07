@@ -39,7 +39,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from live_ws import live_ws  # noqa: E402
+
+# config.sh vive en el workspace vivo: desde un worktree de corrida autónoma no hace falta `cd /var/www/msoftia`.
+ROOT = Path(live_ws())
 DEFAULT_MCP_URL = 'https://msoftia.com/api/index.php/mcp'
 DEFAULT_WEB_URL = 'https://msoftia.com'
 DEFAULT_KEY_FILE = '~/.env.projects'
@@ -304,7 +308,9 @@ def cmd_search(a):
 
 
 def cmd_get(a):
-    emit(slim_issue(call_tool('projects_issue_get', {'issue_key': a.key}), full=a.full))
+    # Varias keys → una lista JSON en una sola llamada al script (las corridas hacían un for con N procesos).
+    issues = [slim_issue(call_tool('projects_issue_get', {'issue_key': k}), full=a.full) for k in a.key]
+    emit(issues[0] if len(issues) == 1 else issues)
 
 
 def cmd_create(a):
@@ -437,8 +443,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_search)
 
     p = sub.add_parser('get', help='Detalle de un issue (sin changelog salvo --full)')
-    p.add_argument('key')
+    p.add_argument('key', nargs='+', help='una o más keys (MSOF-1 MSOF-2 …)')
     p.add_argument('--full', action='store_true')
+    p.add_argument('--json', action='store_true', help='sin efecto: get siempre emite JSON (aceptado para no fallar)')
     p.set_defaults(fn=cmd_get)
 
     p = sub.add_parser('create', help='Crea un issue')

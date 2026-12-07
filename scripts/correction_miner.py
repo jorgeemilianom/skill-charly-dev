@@ -31,7 +31,10 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WS = os.path.dirname(HERE)
-MEM = os.path.join(WS, "memory")
+sys.path.insert(0, HERE)
+from live_ws import live_ws  # noqa: E402
+
+MEM = os.path.join(live_ws(), "memory")  # el inbox no se pierde con el worktree
 COR = os.path.join(MEM, "corrections")
 STATE = os.path.join(COR, ".state.json")
 INBOX = os.path.join(COR, "inbox.jsonl")

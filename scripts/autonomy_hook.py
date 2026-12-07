@@ -28,7 +28,10 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-WS = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+from live_ws import live_ws  # noqa: E402
+
+WS = live_ws()
 STATE_DIR = os.path.join(tempfile.gettempdir(), f"charly-autonomy-{os.getuid()}")
 TTL = 8 * 3600
 

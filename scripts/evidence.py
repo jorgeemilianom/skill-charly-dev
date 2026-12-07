@@ -29,7 +29,10 @@ import time
 from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-WS = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+from live_ws import live_ws  # noqa: E402
+
+WS = live_ws()  # memory/ y projects/ viven en el workspace vivo, no en el worktree
 MEM = os.path.join(WS, "memory")
 EVD = os.path.join(MEM, "evidence")
 OWNERS = os.environ.get("EVIDENCE_GH_OWNERS", "MSoftIA,jorgeemilianom").split(",")

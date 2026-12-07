@@ -2,6 +2,7 @@
 """Envía avisos del harness usando la configuración privada de config.sh.
 
 Uso público: scripts/notify.sh --project N --status success|failure --message TEXTO
+             scripts/notify.sh --project N --message-file ARCHIVO --to 549XXXXXXXXXX   (a un número, no al grupo)
              scripts/notify.sh --project N --message-file ARCHIVO [--dry-run]
              scripts/notify.sh --payload-file JSON [--dry-run]
 
@@ -252,13 +253,22 @@ def format_report(payload, now=None):
             + payload["message"].strip())
 
 
-def send_payload(payload, source_env=None, dry_run=False, personal_test=False):
+def send_payload(payload, source_env=None, dry_run=False, personal_test=False, to=None):
     if not isinstance(payload, dict) or not isinstance(payload.get("message"), str) or not payload["message"].strip():
         raise ValueError("el aviso necesita un mensaje no vacío")
     env = notification_env(source_env if source_env is not None else os.environ)
     mode = env.get("HARNESS_NOTIFY_MODE") or ("webhook" if env.get("HARNESS_NOTIFY_WEBHOOK") else "")
     if mode not in ("webhook", "evolution-bot", "mcp-whatsapp", "evolution-direct"):
         raise ValueError("HARNESS_NOTIFY_MODE debe ser webhook, evolution-bot, mcp-whatsapp o evolution-direct")
+    if to:
+        # Destinatario explícito (p. ej. "mandámelo a mi WhatsApp 549…"): directo a ese número, nunca al grupo.
+        digits = "".join(ch for ch in str(to) if ch.isdigit())
+        if len(digits) < 10:
+            raise ValueError("--to necesita un número con código de país, p. ej. 5493420000000")
+        if mode == "webhook":
+            raise ValueError("--to no aplica al modo webhook")
+        env = dict(env, HARNESS_NOTIFY_PHONE=digits)
+        personal_test = mode == "evolution-direct"
     if personal_test and mode != "evolution-direct":
         raise ValueError("--test-personal requiere HARNESS_NOTIFY_MODE=evolution-direct")
     needed = {"webhook": ("HARNESS_NOTIFY_WEBHOOK",),
@@ -274,7 +284,10 @@ def send_payload(payload, source_env=None, dry_run=False, personal_test=False):
         raise ValueError("HARNESS_NOTIFY_GROUP_JID debe ser un JID de grupo (@g.us)")
     message = format_report(payload) if mode != "webhook" else payload["message"]
     if dry_run:
-        print("destino: " + ("personal" if personal_test else "grupo") if mode == "evolution-direct" else "destino: webhook/bot")
+        if to:
+            print("destino: número " + env["HARNESS_NOTIFY_PHONE"])
+        else:
+            print("destino: " + ("personal" if personal_test else "grupo") if mode == "evolution-direct" else "destino: webhook/bot")
         print(json.dumps(payload, ensure_ascii=False, indent=2) if mode == "webhook" else message)
         return 0
     if mode == "evolution-bot":
@@ -310,6 +323,7 @@ def main(argv=None):
     parser.add_argument("--actor", default="harness")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--test-personal", action="store_true", help="envía solo al número personal de prueba")
+    parser.add_argument("--to", help="número de WhatsApp destino (solo dígitos con código de país); no va al grupo")
     args = parser.parse_args(argv)
     if args.payload_file:
         if args.message or args.message_file or args.project:
@@ -326,7 +340,7 @@ def main(argv=None):
         payload = {"project": args.project, "status": args.status, "commit": args.commit,
                    "actor": args.actor, "message": message}
     try:
-        return send_payload(payload, dry_run=args.dry_run, personal_test=args.test_personal)
+        return send_payload(payload, dry_run=args.dry_run, personal_test=args.test_personal, to=args.to)
     except ValueError as error:
         parser.error(str(error))
 

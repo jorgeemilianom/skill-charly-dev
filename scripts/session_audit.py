@@ -15,7 +15,9 @@ delegación) y reporta:
 
 Solo lectura de transcripts; con --save escribe memory/evidence/session_audit/<fecha>.md y una línea
 de resumen en stdout (para nightly_learning.sh). No imprime textos largos del usuario ni credenciales.
-Uso: session_audit.py [--days 7] [--save] [--json]
+Con --session <prefijo-de-id> hace el drill-down de UNA sesión (pedidos del usuario, errores, compactaciones,
+salidas más grandes, cierre): lo que cada corrida de aprendizaje volvía a escribir como script ad hoc.
+Uso: session_audit.py [--days 7] [--save] [--json] | --session <id> [--top 12]
 """
 import argparse
 import collections
@@ -42,7 +44,10 @@ KNOWN = {
                          ".claude/settings.local.json; o scripts/local/git-gh.sh"),
     "git-lock-ref": (r"cannot lock ref|unable to create '.*\.lock'|Permission denied.*logs/refs",
                      "reflogs con dueño ajeno: copiar+mover el archivo (memoria CloudHubCorp), no chown"),
-    "workspace-env-sin-WS": (r"/config\.sh: No such file", "scripts/workspace-env.sh deriva WS solo (fix 2026-12-04)"),
+    "workspace-env-sin-WS": (r"/config\.sh: No such file|cannot access 'config\.sh'",
+                             "worktree sin datos: workspace-env.sh, notify.sh, projects.py y memory_* usan live_ws (fix 2026-12-07)"),
+    "flag-inexistente": (r"error: unrecognized arguments|invalid choice:",
+                         "mirar `<script> <sub> -h` una vez; projects.py get acepta --json y varias keys (2026-12-07)"),
     "chrome-no-encontrado": (r"No Chrome|no Chrome found|found none: No Chrome",
                              "CHROME_PATH en .claude/settings.local.json (chromium de ~/.cache/ms-playwright)"),
     "sleep-bloqueado": (r"Blocked: sleep", "usar Monitor / run_in_background, no sleep en foreground"),
@@ -65,6 +70,9 @@ NOOP = re.compile(r"^(No (tomé|hay|deployé|hice)|Nada (que|para)|Sin (cambios|
 DID = re.compile(r"pero s[ií]|(?<!no )(?<!ni )(instal[eé]|deploy[eé]\b|desplegu[eé]|merge[eé]|levant[eé] (el )?ticket|cre[eé] (el )?ticket)", re.I)
 RESTART = re.compile(r"^(Orca restarted|Your response above was cut off)")
 COMPACT = re.compile(r"^This session is being continued")
+# lectura de código fuente (Read o cat/sed de archivos de código): lo que CLAUDE.md manda a `delegate.py ask`
+SRC = re.compile(r"\.(php|tsx?|jsx?|py|vue|go|rb|java|cs|sql)\b")
+SRC_CMD = re.compile(r"(^|[;&|]\s*|\s)(cat|sed -n|head|tail|nl)\s[^|;&]*\.(php|tsx?|jsx?|py|vue|go|rb|java|cs|sql)\b")
 NOISE = re.compile(r"^(<|Base directory for this skill|Name this chat|Sos un agente|\[Image|Stop hook feedback|Caveat:)")
 
 
@@ -115,6 +123,19 @@ def cmd_key(cmd):
     return None
 
 
+def read_key(name, inp):
+    """Clave de una lectura de código fuente (para medirla y detectar relecturas), o None."""
+    if name == "Read":
+        fp = inp.get("file_path", "")
+        if SRC.search(fp) and "/tool-results/" not in fp:
+            return "R:" + fp + f":{inp.get('offset', '')}"
+        if "/tool-results/" in fp:
+            return "R:" + fp  # salida persistida de una herramienta, releída
+    elif name == "Bash" and SRC_CMD.search(inp.get("command", "")):
+        return "B:" + inp["command"].strip()
+    return None
+
+
 def known_secrets():
     """Secretos de Business/ vía access.py (solo para contar fugas; nunca se imprimen)."""
     try:
@@ -129,13 +150,14 @@ def audit(days, ws=WS, worktrees=True):
          "resumes": 0, "compactions": 0, "errors": collections.Counter(), "unknown_errors": collections.Counter(),
          "cmd": collections.Counter(), "cmd_sessions": collections.defaultdict(set),
          "out_chars": collections.Counter(), "heavy": [], "pause_samples": [],
-         "recurring": collections.defaultdict(list), "leaks": []}
+         "recurring": collections.defaultdict(list), "leaks": [], "src": [], "asks": 0, "reread": []}
     secrets = known_secrets()
     for path in transcripts(days, ws, worktrees):
         sid = os.path.basename(path)[:8]
         R["sessions"] += 1
         last_asst, autonomy_here, tools, turns, cache = "", 0, {}, 0, 0
         first_prompt, final_text = None, ""
+        src_chars, asks, compacted, seen_reads, reread = 0, 0, 0, {}, 0
         if secrets:
             body = open(path, errors="replace").read()
             n = sum(body.count(x) for x in secrets)
@@ -155,6 +177,8 @@ def audit(days, ws=WS, worktrees=True):
                         last_asst = final_text = c["text"].strip()
                     elif c.get("type") == "tool_use":
                         tools[c["id"]] = (c["name"], c.get("input") or {})
+                        if "delegate.py ask" in (c.get("input") or {}).get("command", ""):
+                            asks += 1
                         if c["name"] == "Bash":
                             k = cmd_key(c["input"].get("command", ""))
                             if k:
@@ -172,6 +196,12 @@ def audit(days, ws=WS, worktrees=True):
                         k = cmd_key(inp.get("command", ""))
                         if k:
                             R["out_chars"][k] += len(body)
+                    rkey = read_key(name, inp)
+                    if rkey and not c.get("is_error"):
+                        src_chars += len(body)
+                        if rkey in seen_reads and seen_reads[rkey] < compacted:
+                            reread += len(body)  # mismo archivo/comando releído porque la compactación lo borró
+                        seen_reads[rkey] = compacted
                     if c.get("is_error"):
                         cls = next((k for k, (rx, _) in KNOWN.items() if re.search(rx, body, re.I)), None)
                         if cls:
@@ -187,6 +217,7 @@ def audit(days, ws=WS, worktrees=True):
                     continue
                 if COMPACT.match(t):
                     R["compactions"] += 1
+                    compacted += 1
                     continue
                 if not t or NOISE.match(t):
                     continue
@@ -203,6 +234,11 @@ def audit(days, ws=WS, worktrees=True):
                     q = tail[tail.rfind("¿"):] if "¿" in tail else tail.splitlines()[-1]
                     R["pause_samples"].append(q[:100].replace("\n", " "))
                 last_asst = ""
+        R["asks"] += asks
+        if src_chars:
+            R["src"].append((src_chars, asks, sid))
+        if reread:
+            R["reread"].append((reread, compacted, sid))
         if autonomy_here >= 2:
             R["autonomy_repeat_sessions"] += 1
         R["heavy"].append((cache, turns, sid))
@@ -213,6 +249,54 @@ def audit(days, ws=WS, worktrees=True):
     R["heavy"] = sorted(R["heavy"], reverse=True)[:5]
     R["recurring"] = {k: v for k, v in R["recurring"].items() if len(v) >= 3}
     return R
+
+
+def session_view(prefix, ws=WS, top=12):
+    """Drill-down de una sesión, solo registros reales (no `api-request-blob`, que repiten el request)."""
+    paths = [p for d in project_dirs(ws, True) for p in glob.glob(os.path.join(d, prefix + "*.jsonl"))]
+    if not paths:
+        return f"sin transcript para {prefix}"
+    path = paths[0]
+    L = [f"# Sesión {os.path.basename(path)[:8]} — {os.path.basename(os.path.dirname(path))[-48:]}"]
+    tools, outs, final, turns, cache = {}, [], "", 0, 0
+    for i, line in enumerate(open(path, errors="replace")):
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        m, typ = d.get("message") or {}, d.get("type")
+        if typ == "assistant":
+            turns += 1
+            cache += (m.get("usage") or {}).get("cache_read_input_tokens", 0)
+            for c in m.get("content") or []:
+                if c.get("type") == "tool_use":
+                    inp = c.get("input") or {}
+                    tools[c["id"]] = c["name"] + ": " + (inp.get("command") or inp.get("file_path")
+                                                         or json.dumps(inp, ensure_ascii=False))[:120].replace("\n", " ")
+                elif c.get("type") == "text" and c.get("text", "").strip():
+                    final = c["text"].strip()
+        elif typ == "user":
+            content = m.get("content")
+            for c in content if isinstance(content, list) else []:
+                if isinstance(c, dict) and c.get("type") == "tool_result":
+                    body = c.get("content")
+                    body = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
+                    outs.append((len(body), tools.get(c.get("tool_use_id"), "?")))
+                    if c.get("is_error"):
+                        L.append(f"[{i}] ERR {tools.get(c.get('tool_use_id'), '?')[:70]} → "
+                                 + (body.strip().splitlines() or [""])[-1][:110])
+            t = (user_text(content) or "").strip()
+            if COMPACT.match(t):
+                L.append(f"[{i}] ── compactación")
+            elif RESTART.match(t):
+                L.append(f"[{i}] ── reinicio/corte")
+            elif t and not NOISE.match(t):
+                L.append(f"[{i}] USER {t[:220]}".replace("\n", " "))
+    L.insert(1, f"{turns} turnos · {cache/1e6:.1f}M tokens de cache · {len(outs)} resultados · "
+                f"{sum(n for n, _ in outs):,} chars de salida")
+    L += ["", f"## Salidas más grandes (top {top})"] + [f"- {n:,} {t}" for n, t in sorted(outs, reverse=True)[:top]]
+    L += ["", "## Cierre", final[:600]]
+    return "\n".join(L)
 
 
 def render(R, days):
@@ -234,6 +318,17 @@ def render(R, days):
             "python3 -c \"", "python3 -c \"import"}
     rep = [r for r in sorted(rep, reverse=True) if r[2] not in skip and not re.match(r"^[($]|^\w+=\$\(", r[2])]
     L += [f"- {k} — {v} usos en {ns} sesiones" for ns, v, k in rep[:20]]
+    if R["src"]:
+        tot = sum(c for c, _, _ in R["src"])
+        heavy = sorted((x for x in R["src"] if x[0] >= 60000 and x[1] == 0), reverse=True)
+        L += ["", "## Lectura de código vs `delegate.py ask` (regla de CLAUDE.md)",
+              f"- {tot:,} chars de código leídos en {len(R['src'])} sesiones; `delegate.py ask` usado {R['asks']} vez/veces. "
+              f"{len(heavy)} sesión(es) leyeron ≥60k chars sin preguntarle a Codex primero."]
+        L += [f"  - {sid}: {c:,} chars" for c, _, sid in heavy[:5]]
+    if R["reread"]:
+        tot = sum(c for c, _, _ in R["reread"])
+        L += [f"- Relecturas tras compactación: {tot:,} chars en {len(R['reread'])} sesión(es) — leer rangos "
+              "(`code_slice.py`, Read con offset/limit) y anotar en el resumen ruta:línea de lo ya visto."]
     L += ["", "## Comandos con más salida (costo de contexto, chars)"]
     L += [f"- {v:,} {k}" for k, v in R["out_chars"].most_common(8)]
     if R["leaks"]:
@@ -264,7 +359,12 @@ def main():
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--workspace", default=WS, help="workspace cuyos transcripts leer (default: el vivo)")
     ap.add_argument("--no-worktrees", action="store_true", help="no sumar los worktrees hermanos (corridas autónomas)")
+    ap.add_argument("--session", help="drill-down de una sesión (prefijo del id)")
+    ap.add_argument("--top", type=int, default=12)
     a = ap.parse_args()
+    if a.session:
+        print(session_view(a.session, os.path.abspath(a.workspace), a.top))
+        return
     R = audit(a.days, os.path.abspath(a.workspace), not a.no_worktrees)
     if a.json:
         R2 = {k: (dict(v) if isinstance(v, (collections.Counter, collections.defaultdict)) else v)
