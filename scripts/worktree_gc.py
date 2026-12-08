@@ -159,18 +159,22 @@ def own_commits(path, branch):
     return int(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip().isdigit() else None
 
 
+LONG_LIVED = re.compile(r"^(main|master|develop|dev|staging|production|release/.*|hotfix/.*)$")
+
+
 def pr_merged(path, branch):
-    if not branch or not shutil.which("gh"):
+    """PR mergeado cuyo head es exactamente el HEAD local (un commit posterior al merge es trabajo nuevo).
+    Nunca para ramas largas: develop tiene PRs mergeados a master y aun así puede tener commits sin pushear."""
+    if not branch or LONG_LIVED.match(branch) or not shutil.which("gh"):
         return False
+    head = git(path, "rev-parse", "HEAD").stdout.strip()
     try:
-        r = subprocess.run(["gh", "pr", "list", "--head", branch, "--state", "merged", "--json", "number",
-                            "--limit", "1"], cwd=path, capture_output=True, text=True, timeout=30)
-    except (OSError, subprocess.SubprocessError):
+        r = subprocess.run(["gh", "pr", "list", "--head", branch, "--state", "merged", "--json", "headRefOid",
+                            "--limit", "20"], cwd=path, capture_output=True, text=True, timeout=30)
+        prs = json.loads(r.stdout or "[]") if r.returncode == 0 else []
+    except (OSError, subprocess.SubprocessError, ValueError):
         return False
-    try:
-        return r.returncode == 0 and bool(json.loads(r.stdout or "[]"))
-    except ValueError:
-        return False
+    return bool(head) and any(pr.get("headRefOid") == head for pr in prs)
 
 
 def busy_paths():
@@ -284,7 +288,7 @@ def assess(path, days, use_gh, cwds, now=None, refs=""):
         return info
     if own == 0:
         info.update(decision="remove", reason="sin commits propios" + (" (cambios guardados en diff.patch)" if changes else ""),
-                    delete_branch=bool(branch) and branch not in ("master", "main", "develop"))
+                    delete_branch=bool(branch) and not LONG_LIVED.match(branch))
         return info
     if use_gh and pr_merged(path, branch):
         info.update(decision="remove", reason=f"PR de {branch} mergeado; rama local conservada")

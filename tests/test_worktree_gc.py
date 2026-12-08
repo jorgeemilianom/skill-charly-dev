@@ -97,6 +97,25 @@ class WorktreeGcTest(unittest.TestCase):
         self.assertEqual(info["decision"], "keep")
         self.assertIn("1 commit(s) sin integrar", info["reason"])
 
+    def test_merged_pr_must_match_local_head(self):
+        path = self.add("feature-x")
+        head = subprocess.run(["git", "-C", path, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        fake = os.path.join(self.tmp.name, "bin")
+        os.makedirs(fake)
+        with open(os.path.join(fake, "gh"), "w") as f:
+            f.write(f"#!/bin/sh\necho '[{{\"headRefOid\": \"{head}\"}}]'\n")
+        os.chmod(os.path.join(fake, "gh"), 0o755)
+        old = os.environ["PATH"]
+        os.environ["PATH"] = fake + os.pathsep + old
+        try:
+            self.assertTrue(gc.pr_merged(path, "feature-x"))
+            self.assertFalse(gc.pr_merged(path, "develop"))  # rama larga: nunca por PR mergeado
+            with open(os.path.join(fake, "gh"), "w") as f:
+                f.write("#!/bin/sh\necho '[{\"headRefOid\": \"otro\"}]'\n")
+            self.assertFalse(gc.pr_merged(path, "feature-x"))  # commits después del merge
+        finally:
+            os.environ["PATH"] = old
+
     def test_cron_reference_keeps_worktree(self):
         path = self.add("cron")
         info = self.assess(path, refs=f"0 8 * * * python3 {path}/scripts/x.py >> log 2>&1")
