@@ -113,6 +113,29 @@ def api_key() -> str:
     )
 
 
+def self_email() -> str:
+    """Email del dueño del harness: PROJECTS_SELF_EMAIL o communication.self_email de memory/user_profile.json."""
+    email = setting('PROJECTS_SELF_EMAIL')
+    if email:
+        return email.strip()
+    try:
+        profile = json.loads((Path(os.environ.get('WS', ROOT)) / 'memory' / 'user_profile.json').read_text(encoding='utf-8'))
+        return str((profile.get('communication') or {}).get('self_email') or '').strip()
+    except (OSError, ValueError, AttributeError):
+        return ''
+
+
+def resolve_assignee(value: str | None) -> str | None:
+    """La API key MCP es de servicio (sin usuario en sesión): 'me' se traduce al email del dueño."""
+    if value is None or value.strip().lower() != 'me':
+        return value
+    email = self_email()
+    if not email:
+        raise ConfigError("--assignee me: la key MCP no tiene usuario en sesión y no hay PROJECTS_SELF_EMAIL "
+                          "ni communication.self_email en memory/user_profile.json; pasar el email o el id")
+    return email
+
+
 def default_project(args_project: str | None) -> str:
     project = args_project or setting('PROJECT_KEY')
     if not project:
@@ -251,7 +274,7 @@ def issue_fields(a, project: str) -> dict:
         'type': a.type,
         'priority': a.priority,
         'parent_key': a.parent,
-        'assignee': a.assignee,
+        'assignee': resolve_assignee(a.assignee),
         'due_date': a.due_date,
         'labels': labels(a.labels),
         'sprint_id': resolve_sprint(a.sprint, project),
@@ -292,7 +315,7 @@ def cmd_search(a):
     project = a.project or (None if a.keys or a.all_projects else default_project(None))
     args = {
         'project': project, 'state': a.state, 'status_category': a.category, 'type': a.type,
-        'assignee': a.assignee, 'label': a.label, 'parent': a.parent, 'sprint': a.sprint,
+        'assignee': resolve_assignee(a.assignee), 'label': a.label, 'parent': a.parent, 'sprint': a.sprint,
         'text': a.text, 'keys': a.keys, 'order': a.order, 'limit': a.limit, 'offset': a.offset,
     }
     if a.client_business_id:
