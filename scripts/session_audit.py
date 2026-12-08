@@ -51,6 +51,10 @@ KNOWN = {
     "chrome-no-encontrado": (r"No Chrome|no Chrome found|found none: No Chrome",
                              "CHROME_PATH en .claude/settings.local.json (chromium de ~/.cache/ms-playwright)"),
     "sleep-bloqueado": (r"Blocked: sleep", "usar Monitor / run_in_background, no sleep en foreground"),
+    "gmail-to-me": (r"Invalid email address\. Please provide a raw email",
+                    "Gmail MCP no acepta 'me': usar communication.self_email del digest (fix 2026-12-08)"),
+    "secret-guard": (r"credentials\.md no se lee en crudo",
+                     "bloqueo esperado de secret_guard.py: usar scripts/access.py (find/exec/pwfile)"),
     "archivo-no-leido": (r"File has not been read yet", "Read antes de Write/Edit"),
     "permiso-denegado": (r"Permission for this command was denied|permission denied", "revisar permisos/allowlist"),
     "modulo-python": (r"ModuleNotFoundError|ERR_MODULE_NOT_FOUND", "uv run --with <pkg> / dependencias del script"),
@@ -145,19 +149,34 @@ def known_secrets():
         return []
 
 
+def result_body(c):
+    """(texto, n_imágenes) de un tool_result. Las imágenes van en base64: medirlas en chars inflaba
+    «salidas más grandes» (~300k por captura) aunque su costo real en tokens depende de los píxeles
+    (≤ ~1.6k tokens c/u tras el resize de la API). Se cuentan aparte."""
+    body = c.get("content")
+    if isinstance(body, str):
+        return body, 0
+    if isinstance(body, list):
+        imgs = sum(1 for x in body if isinstance(x, dict) and x.get("type") == "image")
+        txt = "\n".join(x.get("text", "") for x in body if isinstance(x, dict) and x.get("type") == "text")
+        return txt, imgs
+    return json.dumps(body, ensure_ascii=False), 0
+
+
 def audit(days, ws=WS, worktrees=True):
     R = {"sessions": 0, "user_msgs": 0, "bare_yes": 0, "autonomy_asks": 0, "autonomy_repeat_sessions": 0,
          "resumes": 0, "compactions": 0, "errors": collections.Counter(), "unknown_errors": collections.Counter(),
          "cmd": collections.Counter(), "cmd_sessions": collections.defaultdict(set),
          "out_chars": collections.Counter(), "heavy": [], "pause_samples": [],
-         "recurring": collections.defaultdict(list), "leaks": [], "src": [], "asks": 0, "reread": []}
+         "recurring": collections.defaultdict(list), "leaks": [], "src": [], "asks": 0, "reread": [],
+         "images": []}
     secrets = known_secrets()
     for path in transcripts(days, ws, worktrees):
         sid = os.path.basename(path)[:8]
         R["sessions"] += 1
         last_asst, autonomy_here, tools, turns, cache = "", 0, {}, 0, 0
         first_prompt, final_text = None, ""
-        src_chars, asks, compacted, seen_reads, reread = 0, 0, 0, {}, 0
+        src_chars, asks, compacted, seen_reads, reread, ncalls, nimg = 0, 0, 0, {}, 0, 0, 0
         if secrets:
             body = open(path, errors="replace").read()
             n = sum(body.count(x) for x in secrets)
@@ -177,6 +196,7 @@ def audit(days, ws=WS, worktrees=True):
                         last_asst = final_text = c["text"].strip()
                     elif c.get("type") == "tool_use":
                         tools[c["id"]] = (c["name"], c.get("input") or {})
+                        ncalls += 1
                         if "delegate.py ask" in (c.get("input") or {}).get("command", ""):
                             asks += 1
                         if c["name"] == "Bash":
@@ -190,8 +210,8 @@ def audit(days, ws=WS, worktrees=True):
                     if not (isinstance(c, dict) and c.get("type") == "tool_result"):
                         continue
                     name, inp = tools.get(c.get("tool_use_id"), ("?", {}))
-                    body = c.get("content")
-                    body = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
+                    body, imgs = result_body(c)
+                    nimg += imgs
                     if name == "Bash":
                         k = cmd_key(inp.get("command", ""))
                         if k:
@@ -242,9 +262,11 @@ def audit(days, ws=WS, worktrees=True):
         if autonomy_here >= 2:
             R["autonomy_repeat_sessions"] += 1
         R["heavy"].append((cache, turns, sid))
+        if nimg:
+            R["images"].append((nimg, sid))
         if first_prompt:
             key = hashlib.sha1(first_prompt[:500].encode()).hexdigest()[:8]
-            R["recurring"][key].append({"sid": sid, "cache": cache, "turns": turns, "noop": bool(NOOP.search(final_text[:600]) and not DID.search(final_text[:600])),
+            R["recurring"][key].append({"sid": sid, "cache": cache, "turns": turns, "noop": bool(NOOP.search(final_text[:600]) and not DID.search(final_text[:600])), "calls": ncalls,
                                         "prompt": first_prompt[:70].replace("\n", " ")})
     R["heavy"] = sorted(R["heavy"], reverse=True)[:5]
     R["recurring"] = {k: v for k, v in R["recurring"].items() if len(v) >= 3}
@@ -258,7 +280,7 @@ def session_view(prefix, ws=WS, top=12):
         return f"sin transcript para {prefix}"
     path = paths[0]
     L = [f"# Sesión {os.path.basename(path)[:8]} — {os.path.basename(os.path.dirname(path))[-48:]}"]
-    tools, outs, final, turns, cache = {}, [], "", 0, 0
+    tools, outs, final, turns, cache, nimg = {}, [], "", 0, 0, 0
     for i, line in enumerate(open(path, errors="replace")):
         try:
             d = json.loads(line)
@@ -279,9 +301,9 @@ def session_view(prefix, ws=WS, top=12):
             content = m.get("content")
             for c in content if isinstance(content, list) else []:
                 if isinstance(c, dict) and c.get("type") == "tool_result":
-                    body = c.get("content")
-                    body = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
-                    outs.append((len(body), tools.get(c.get("tool_use_id"), "?")))
+                    body, imgs = result_body(c)
+                    nimg += imgs
+                    outs.append((len(body), tools.get(c.get("tool_use_id"), "?") + (f" [+{imgs} imagen]" if imgs else "")))
                     if c.get("is_error"):
                         L.append(f"[{i}] ERR {tools.get(c.get('tool_use_id'), '?')[:70]} → "
                                  + (body.strip().splitlines() or [""])[-1][:110])
@@ -293,7 +315,7 @@ def session_view(prefix, ws=WS, top=12):
             elif t and not NOISE.match(t):
                 L.append(f"[{i}] USER {t[:220]}".replace("\n", " "))
     L.insert(1, f"{turns} turnos · {cache/1e6:.1f}M tokens de cache · {len(outs)} resultados · "
-                f"{sum(n for n, _ in outs):,} chars de salida")
+                f"{sum(n for n, _ in outs):,} chars de texto de salida · {nimg} imagen(es) (~{nimg * 1.6:.0f}k tokens máx.)")
     L += ["", f"## Salidas más grandes (top {top})"] + [f"- {n:,} {t}" for n, t in sorted(outs, reverse=True)[:top]]
     L += ["", "## Cierre", final[:600]]
     return "\n".join(L)
@@ -339,13 +361,22 @@ def render(R, days):
     if R["recurring"]:
         L += ["", "## Prompts recurrentes (corridas programadas)"]
         for k, runs in R["recurring"].items():
-            noop = [r for r in runs if r["noop"]]
-            waste = sum(r["cache"] for r in noop)
-            L.append(f"- «{runs[0]['prompt']}…» — {len(runs)} corridas, {len(noop)} sin acción "
-                     f"({waste/1e6:.1f}M tokens de cache). Si hay pre-chequeo mecánico (p. ej. scripts/sprint_triage.py), "
-                     "que la corrida lo ejecute primero y corte con código 3.")
+            noop = [r for r in runs if r["noop"] or not r.get("calls")]
+            cheap = [r for r in noop if r.get("calls", 1) <= 1]   # cortadas por run_precheck: 0-1 llamadas
+            costly = [r for r in noop if r not in cheap]
+            waste = sum(r["cache"] for r in costly)
+            line = (f"- «{runs[0]['prompt']}…» — {len(runs)} corridas, {len(noop)} sin acción: {len(cheap)} cortadas "
+                    f"en ≤1 llamada (pre-chequeo OK), {len(costly)} con exploración ({waste/1e6:.1f}M tokens de cache).")
+            if costly:
+                line += (" Si hay pre-chequeo mecánico, sumarlo a PRECHECKS de scripts/run_precheck.py para que"
+                         " la corrida corte en el primer turno.")
+            L.append(line)
     L += ["", "## Sesiones más pesadas (cache read)"]
     L += [f"- {sid}: {c/1e6:.1f}M tokens en {t} turnos" for c, t, sid in R["heavy"]]
+    if R["images"]:
+        tot = sum(n for n, _ in R["images"])
+        L += ["", f"## Imágenes leídas: {tot} en {len(R['images'])} sesión(es) (no cuentan en chars; ≤ ~1.6k tokens c/u)"]
+        L += [f"- {sid}: {n}" for n, sid in sorted(R["images"], reverse=True)[:5]]
     if R["pause_samples"]:
         L += ["", "## Ejemplos de pausas (pregunta del agente → el usuario dijo «sí/avanza»)"]
         L += [f"- {q}" for q in R["pause_samples"][-8:]]

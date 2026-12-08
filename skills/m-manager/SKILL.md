@@ -149,7 +149,11 @@ or something that needs `/m-dev`.
 
 ### Step 1 — Identify the client
 
-If a client name from Phase 0's listing appears in `$ARGUMENTS`, use it. Otherwise ask:
+If a client name from Phase 0's listing appears in `$ARGUMENTS`, use it. If `$ARGUMENTS` is a pasted client
+message without the client's name, run `python3 scripts/client_match.py` with the message on stdin (the
+`run_precheck` hook may have already injected its output): exit 0 → name the probable client in your first
+reply; exit 3 → ask, offering its top 2-3. Never guess from the topic alone (2026-12-07: a cron complaint was
+taken as Carballo's and was SoftControl's). Otherwise ask:
 > "¿Para qué cliente es esto?" — list the known clients from Phase 0 as a hint if there's more than one.
 
 If the client has no folder yet, offer `/m-manager-create <cliente>` first (same as the Phase 1 bare-name

@@ -76,7 +76,7 @@ Fuente única para Claude y Codex — `agent-context.md` las referencia, no las 
   `/m-delegate` (decidirlo sin preguntar).
 - Si el usuario debe copiar y pegar un enlace, dirección de correo, dato o texto preparado por el
   agente, enviarle el contenido completo y listo para copiar por Gmail a la propia cuenta conectada
-  (`to: me`), con asunto descriptivo y formato que preserve saltos de línea. Esta preferencia es
+  (`to`: el `communication.self_email` del digest de `memory/user_profile.json`; el MCP de Gmail rechaza `me`), con asunto descriptivo y formato que preserve saltos de línea. Esta preferencia es
   autorización permanente para esos correos a sí mismo; no incluye otros destinatarios ni secretos
   que el usuario no haya pedido enviar explícitamente. Hacer el envío antes de decir que se envió;
   si Gmail no está disponible, decirlo con claridad y dejar el contenido copiable en el chat.

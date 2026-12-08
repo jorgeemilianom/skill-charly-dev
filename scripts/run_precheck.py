@@ -26,7 +26,17 @@ PRECHECKS = [
          "Para varios tickets: `projects.py get K1 K2 …` en una sola llamada.",
       2: "El gestor de proyectos falló: reintentá una vez `python3 scripts/sprint_triage.py`; si sigue, "
          "informá el error y cerrá."}),
+    # Mensaje de cliente pegado sin decir de quién es (2026-12-07, ecbfe00b: se atribuyó a Carballo y era
+    # SoftControl). Solo si el prompt no nombra ya un cliente de Business/; el texto va por stdin.
+    (re.compile(r"mensaje (de|del) (un )?cliente|(me escribi[oó]|escribi[oó]) (el|un) cliente", re.I),
+     [sys.executable, os.path.join(HERE, "client_match.py")],
+     {0: "Cliente probable arriba: nombralo en la primera respuesta para que el usuario pueda corregirlo "
+         "antes de crear ticket o entrar a su VPS.",
+      3: "AMBIGUO: preguntá de qué cliente es (ofreciendo los 2-3 de arriba) ANTES de crear ticket, "
+         "entrar a una VPS o redactar respuesta.",
+      2: "Sin Business/ legible: preguntá de qué cliente es."}),
 ]
+STDIN_PROMPT = {"client_match.py"}  # pre-chequeos que reciben el prompt por stdin
 
 
 def run(prompt):
@@ -34,7 +44,8 @@ def run(prompt):
         if not rx.search(prompt or ""):
             continue
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=25)
+            feed = prompt if os.path.basename(cmd[-1]) in STDIN_PROMPT else None
+            r = subprocess.run(cmd, input=feed, capture_output=True, text=True, timeout=25)
             out, code = (r.stdout.strip() or r.stderr.strip())[-3000:], r.returncode
         except (OSError, subprocess.SubprocessError) as e:
             out, code = f"no se pudo correr: {e}", 2
