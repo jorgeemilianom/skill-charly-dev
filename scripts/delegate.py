@@ -18,6 +18,7 @@ Uso:
   delegate.py review <id> --verdict accepted|reworked|rejected [--note "..."]
   delegate.py stats                          # tasa de aceptación, duración y tokens por agente
   delegate.py cleanup <id>                   # tras review e integración verificada; --discard para rechazo
+                                             # (review accepted ya lo hace solo; review --discard al rechazar)
 
 Modos: `write` (default) puede editar archivos dentro del directorio; `read` es análisis/investigación y
 el script verifica que el árbol quedó intacto. Nunca commitea, pushea ni toca estado externo: integrar
@@ -36,6 +37,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import model_policy  # noqa: E402
+import worktree_gc  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WS = os.path.dirname(HERE)
@@ -548,45 +550,74 @@ def cmd_review(a):
     meta["review_patch_sha256"] = hashlib.sha256(patch_bytes).hexdigest()
     save_meta(meta)
     print(f"{a.id}: {a.verdict}")
+    # Al integrar o descartar, el worktree ya no sirve: borrarlo acá evita que se acumulen (MSOF-814).
+    discard = getattr(a, "discard", False)
+    if meta.get("worktree") and not getattr(a, "keep_worktree", False) and (a.verdict == "accepted" or discard):
+        try:
+            print(do_cleanup(meta, discard=discard, reason=a.note or f"veredicto {a.verdict}"))
+        except CleanupBlocked as e:
+            print(f"worktree conservado: {e}")
+
+
+class CleanupBlocked(Exception):
+    pass
+
+
+def do_cleanup(meta, discard=False, reason=None):
+    """Borra el worktree propio de la delegación si no se pierde nada; si no, CleanupBlocked."""
+    wt = meta.get("worktree")
+    if not wt:
+        raise CleanupBlocked("esta delegación no creó worktree")
+    if wt.get("removed_at"):
+        raise CleanupBlocked("el worktree ya se borró")
+    verdict = (meta.get("verdict") or {}).get("value")
+    if not verdict:
+        raise CleanupBlocked("falta review: no se borra un worktree sin veredicto")
+    if verdict == "accepted" and discard:
+        raise CleanupBlocked("una delegación aceptada no se descarta; usar cleanup sin --discard")
+    if meta.get("review_state") is None or git_state(wt["path"]) != meta["review_state"]:
+        raise CleanupBlocked("el worktree cambió desde review; revisar otra vez antes de borrar")
+    patch = os.path.join(run_dir(meta["id"]), "diff.patch")
+    with open(patch, "rb") as f:
+        patch_sha = hashlib.sha256(f.read()).hexdigest()
+    if patch_sha != meta.get("review_patch_sha256"):
+        raise CleanupBlocked("el patch cambió desde review; revisar otra vez antes de borrar")
+    if verdict == "accepted":
+        if os.path.isfile(patch) and os.path.getsize(patch) and not meta["verdict"].get("integrated_in"):
+            raise CleanupBlocked("falta verificar la integración del patch antes de borrar")
+        if os.path.isfile(patch) and os.path.getsize(patch):
+            check = sh(["git", "-C", meta["verdict"]["integrated_in"], "apply", "--reverse", "--check", patch])
+            if check.returncode != 0:
+                raise CleanupBlocked("la integración ya no está presente; no se borra el worktree")
+    elif not discard or not reason:
+        raise CleanupBlocked("para descartar cambios rechazados o retrabajados, usar --discard --reason <motivo>")
+    ignored = sh(["git", "-C", wt["path"], "status", "--porcelain", "--ignored",
+                  "--untracked-files=normal"])
+    if ignored.returncode != 0:
+        raise CleanupBlocked("git status falló en el worktree")
+    # Ignorados regenerables (node_modules, vendor, caches) o copias idénticas del checkout principal
+    # (.env) no son trabajo: no frenan el borrado (MSOF-814).
+    blockers = [line[3:] for line in ignored.stdout.splitlines() if line.startswith("!!")
+                and not worktree_gc.regenerable(line[3:])
+                and not worktree_gc.same_as_main(wt["path"], wt["repo"], line[3:])]
+    if blockers:
+        raise CleanupBlocked("hay archivos ignorados no regenerables en el worktree (" + ", ".join(blockers[:4])
+                             + "); retirarlos o limpiarlos explícitamente antes de cleanup")
+    sh(["git", "-C", wt["repo"], "worktree", "remove", "--force", wt["path"]], check=True)
+    sh(["git", "-C", wt["repo"], "branch", "-D", wt["branch"]])
+    meta["worktree"]["removed_at"] = now()
+    if discard:
+        meta["worktree"]["discard_reason"] = reason
+    save_meta(meta)
+    return f"worktree y rama {wt['branch']} eliminados"
 
 
 def cmd_cleanup(a):
     meta = load_meta(a.id)
-    wt = meta.get("worktree")
-    if not wt:
-        sys.exit("esta delegación no creó worktree")
-    verdict = (meta.get("verdict") or {}).get("value")
-    if not verdict:
-        sys.exit("falta review: no se borra un worktree sin veredicto")
-    if verdict == "accepted" and a.discard:
-        sys.exit("una delegación aceptada no se descarta; usar cleanup sin --discard")
-    if meta.get("review_state") is None or git_state(wt["path"]) != meta["review_state"]:
-        sys.exit("el worktree cambió desde review; revisar otra vez antes de borrar")
-    patch = os.path.join(run_dir(a.id), "diff.patch")
-    with open(patch, "rb") as f:
-        patch_sha = hashlib.sha256(f.read()).hexdigest()
-    if patch_sha != meta.get("review_patch_sha256"):
-        sys.exit("el patch cambió desde review; revisar otra vez antes de borrar")
-    if verdict == "accepted":
-        if os.path.isfile(patch) and os.path.getsize(patch) and not meta["verdict"].get("integrated_in"):
-            sys.exit("falta verificar la integración del patch antes de borrar")
-        if os.path.isfile(patch) and os.path.getsize(patch):
-            check = sh(["git", "-C", meta["verdict"]["integrated_in"], "apply", "--reverse", "--check", patch])
-            if check.returncode != 0:
-                sys.exit("la integración ya no está presente; no se borra el worktree")
-    elif not a.discard or not a.reason:
-        sys.exit("para descartar cambios rechazados o retrabajados, usar --discard --reason <motivo>")
-    ignored = sh(["git", "-C", wt["path"], "status", "--porcelain", "--ignored",
-                  "--untracked-files=normal"])
-    if ignored.returncode != 0 or any(line.startswith("!!") for line in ignored.stdout.splitlines()):
-        sys.exit("hay archivos ignorados en el worktree; retirarlos o limpiarlos explícitamente antes de cleanup")
-    sh(["git", "-C", wt["repo"], "worktree", "remove", "--force", wt["path"]], check=True)
-    sh(["git", "-C", wt["repo"], "branch", "-D", wt["branch"]])
-    meta["worktree"]["removed_at"] = now()
-    if a.discard:
-        meta["worktree"]["discard_reason"] = a.reason
-    save_meta(meta)
-    print(f"worktree y rama {wt['branch']} eliminados")
+    try:
+        print(do_cleanup(meta, a.discard, a.reason))
+    except CleanupBlocked as e:
+        sys.exit(str(e))
 
 
 def cmd_stats(a):
@@ -730,6 +761,10 @@ def main():
     v.add_argument("--review-minutes", type=float, help="tiempo real dedicado a revisar esta delegación")
     v.add_argument("--claude-review-tokens", type=int,
                    help="tokens Claude usados para revisar e integrar, si se conocen")
+    v.add_argument("--discard", action="store_true",
+                   help="rejected/reworked: borrar también el worktree (motivo = --note)")
+    v.add_argument("--keep-worktree", action="store_true",
+                   help="no borrar el worktree al aceptar (por defecto se borra si la integración se verifica)")
     v.set_defaults(fn=cmd_review)
     c = sub.add_parser("cleanup")
     c.add_argument("id")

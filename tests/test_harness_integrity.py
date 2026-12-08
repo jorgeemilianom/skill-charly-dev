@@ -60,9 +60,10 @@ class DelegationLifecycleTest(unittest.TestCase):
                      "validation": {"command": "", "passed": None, "output_tail": ""},
                      "open_questions": []}, None)
 
+        before = set(p.name for p in self.logs.iterdir()) if self.logs.exists() else set()
         with mock.patch.object(delegate, "exec_agent", side_effect=fake_agent), contextlib.redirect_stdout(io.StringIO()):
             delegate.cmd_run(args)
-        return next(self.logs.iterdir()).name
+        return (set(p.name for p in self.logs.iterdir()) - before).pop()  # la delegación recién creada
 
     def test_read_mode_detects_changed_untracked_content(self):
         (self.repo / "notes.txt").write_text("before")
@@ -97,7 +98,7 @@ class DelegationLifecycleTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             delegate.cmd_cleanup(cleanup)
         review = SimpleNamespace(id=rid, verdict="accepted", note="OK", integrated_in=None,
-                                 review_minutes=2.0, claude_review_tokens=200)
+                                 review_minutes=2.0, claude_review_tokens=200, keep_worktree=True)
         with self.assertRaises(SystemExit):
             delegate.cmd_review(review)
         patch = self.logs / rid / "diff.patch"
@@ -119,7 +120,7 @@ class DelegationLifecycleTest(unittest.TestCase):
         rid = self.run_delegate(edit=lambda wt: (wt / "app.txt").write_text("after\n"))
         git(self.repo, "apply", str(self.logs / rid / "diff.patch"))
         review = SimpleNamespace(id=rid, verdict="accepted", note="OK", integrated_in=str(self.repo),
-                                 review_minutes=None, claude_review_tokens=None)
+                                 review_minutes=None, claude_review_tokens=None, keep_worktree=True)
         with contextlib.redirect_stdout(io.StringIO()):
             delegate.cmd_review(review)
         wt = Path(delegate.load_meta(rid)["dir"])
@@ -140,11 +141,36 @@ class DelegationLifecycleTest(unittest.TestCase):
             delegate.cmd_cleanup(SimpleNamespace(id=rid, discard=True, reason="patch rechazado"))
         self.assertFalse(Path(delegate.load_meta(rid)["worktree"]["path"]).exists())
 
+    def test_review_removes_worktree_when_integrated_or_discarded(self):
+        # MSOF-814: los worktrees se acumulaban porque cleanup era un paso manual aparte.
+        rid = self.run_delegate(edit=lambda wt: (wt / "app.txt").write_text("after\n"))
+        git(self.repo, "apply", str(self.logs / rid / "diff.patch"))
+        wt = Path(delegate.load_meta(rid)["dir"])
+        (wt / "node_modules").mkdir()  # ignorado regenerable: no frena el borrado
+        git_dir = Path(git(self.repo, "rev-parse", "--absolute-git-dir").stdout.strip())
+        (git_dir / "info" / "exclude").write_text("node_modules/\n")
+        (wt / "node_modules" / "x.js").write_text("x")
+        with contextlib.redirect_stdout(io.StringIO()):
+            delegate.cmd_review(SimpleNamespace(id=rid, verdict="accepted", note="OK", integrated_in=str(self.repo),
+                                                review_minutes=None, claude_review_tokens=None))
+        self.assertFalse(wt.exists())
+        rejected = self.run_delegate(edit=lambda wt: (wt / "app.txt").write_text("rejected\n"))
+        wt = Path(delegate.load_meta(rejected)["dir"])
+        review = SimpleNamespace(id=rejected, verdict="rejected", note="incorrecto", integrated_in=None,
+                                 review_minutes=None, claude_review_tokens=None, discard=False)
+        with contextlib.redirect_stdout(io.StringIO()):
+            delegate.cmd_review(review)
+        self.assertTrue(wt.exists())  # sin --discard, un rechazo no se borra solo
+        review.discard = True
+        with contextlib.redirect_stdout(io.StringIO()):
+            delegate.cmd_review(review)
+        self.assertFalse(wt.exists())
+
     def test_cleanup_refuses_ignored_files(self):
         rid = self.run_delegate(edit=lambda wt: (wt / "app.txt").write_text("after\n"))
         git(self.repo, "apply", str(self.logs / rid / "diff.patch"))
         review = SimpleNamespace(id=rid, verdict="accepted", note="OK", integrated_in=str(self.repo),
-                                 review_minutes=None, claude_review_tokens=None)
+                                 review_minutes=None, claude_review_tokens=None, keep_worktree=True)
         with contextlib.redirect_stdout(io.StringIO()):
             delegate.cmd_review(review)
         wt = Path(delegate.load_meta(rid)["dir"])
