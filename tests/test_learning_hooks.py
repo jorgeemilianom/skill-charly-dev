@@ -138,8 +138,10 @@ class SessionAudit(unittest.TestCase):
             p = os.path.join(tmp, f"run{n}.jsonl")
             with open(p, "w") as f:
                 f.write(json.dumps({"type": "user", "message": {"content": "Identifica los tickets del sprint"}}) + "\n")
+                # Una llamada (el pre-chequeo) por corrida: sin llamadas, session_audit la cuenta como sin acción.
+                call = {"type": "tool_use", "id": f"t{n}", "name": "Bash", "input": {"command": "python3 scripts/sprint_triage.py"}}
                 f.write(json.dumps({"type": "assistant", "message": {"usage": {"cache_read_input_tokens": 1000},
-                                                                      "content": [{"type": "text", "text": fin}]}}) + "\n")
+                                                                      "content": [call, {"type": "text", "text": fin}]}}) + "\n")
             paths.append(p)
         sa.transcripts = lambda days, ws=None, worktrees=True: paths
         sa.known_secrets = lambda: []
