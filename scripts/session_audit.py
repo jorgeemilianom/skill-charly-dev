@@ -149,6 +149,24 @@ def known_secrets():
         return []
 
 
+def secret_holders():
+    """Fuentes de access.py que no son credentials.md pero tienen secretos (INFRA.md, Agent.md): el
+    vector real de las fugas de 2026-12-07/09. Solo rutas relativas, nunca el secreto."""
+    try:
+        import access
+        sec = access.all_secrets()
+        out = []
+        for f in access.sources():
+            if f.endswith("credentials.md"):
+                continue
+            body = open(f, errors="replace").read()
+            if any(x in body for x in sec):
+                out.append(os.path.relpath(f, access.WS))
+        return out
+    except Exception:
+        return []
+
+
 def result_body(c):
     """(texto, n_imágenes) de un tool_result. Las imágenes van en base64: medirlas en chars inflaba
     «salidas más grandes» (~300k por captura) aunque su costo real en tokens depende de los píxeles
@@ -358,6 +376,10 @@ def render(R, days):
               "Salieron por cat/sed/grep de credentials.md o por un enmascarado que no matcheó. Remedio: "
               "`scripts/access.py` (find/exec/pwfile/redact); considerar rotar los afectados."]
         L += [f"- {sid}: {n} aparición(es)" for n, sid in sorted(R["leaks"], reverse=True)[:8]]
+        hot = secret_holders()
+        if hot:
+            L += ["Archivos fuera de credentials.md con secretos (secret_guard.py los bloquea en crudo desde "
+                  "run-6; mejor moverlos a credentials.md): " + ", ".join(hot)]
     if R["recurring"]:
         L += ["", "## Prompts recurrentes (corridas programadas)"]
         for k, runs in R["recurring"].items():

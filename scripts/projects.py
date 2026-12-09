@@ -15,7 +15,7 @@ Config (en este orden): variables de entorno → config.sh del workspace → def
 Uso rápido:
   projects.py check
   projects.py search --sprint active --category in_progress
-  projects.py get MSOF-12 [--full]
+  projects.py get MSOF-12 [--full | --brief]
   projects.py create --summary "..." --type task --parent MSOF-1 --assignee me [--dry-run]
   projects.py update MSOF-12 --summary "..." --labels a,b
   projects.py transition MSOF-12 "In Progress"     (transitions MSOF-12 lista las disponibles)
@@ -330,9 +330,39 @@ def cmd_search(a):
         print(issue_line(i))
 
 
+def brief_issue(i: dict, n_comments: int = 3, width: int = 700) -> str:
+    """Texto compacto: línea de estado, transiciones, links, descripción y últimos comentarios recortados.
+    Auditoría 2026-12-09: `get` fue el comando más repetido (29 usos/11 sesiones) y casi siempre iba
+    seguido de un `| python3 -c "json…"` a mano para sacar estos campos (con KeyError de por medio)."""
+    def cut(t):
+        t = (t or '').strip()
+        return t if len(t) <= width else t[:width] + f' … [+{len(t) - width} chars, usar get sin --brief]'
+    out = [issue_line(i)]
+    tr = [t.get('name') for t in i.get('transitions') or [] if isinstance(t, dict)]
+    if tr:
+        out.append('Transiciones: ' + ', '.join(tr))
+    for l in i.get('links') or []:
+        out.append(f"Link: {l.get('label') or l.get('link_type')} {l.get('issue_key')} — {l.get('summary', '')}")
+    if i.get('time_spent_minutes'):
+        out.append(f"Tiempo cargado: {i['time_spent_minutes']} min")
+    out += ['', 'Descripción:', cut(i.get('description')) or '(vacía)']
+    comments = [c for c in i.get('comments') or [] if isinstance(c, dict)]
+    if comments:
+        shown = sorted(comments, key=lambda c: c.get('created_at') or '')[-n_comments:]
+        out += ['', f'Comentarios: {len(comments)} (últimos {len(shown)})']
+        for c in shown:
+            who = c.get('author_name') or c.get('author') or ''
+            vis = f" [{c['visibility']}]" if c.get('visibility') else ''
+            out.append(f"— #{c.get('id')} {(c.get('created_at') or '')[:16]} {who}{vis}\n{cut(c.get('body'))}")
+    return '\n'.join(out)
+
+
 def cmd_get(a):
     # Varias keys → una lista JSON en una sola llamada al script (las corridas hacían un for con N procesos).
     issues = [slim_issue(call_tool('projects_issue_get', {'issue_key': k}), full=a.full) for k in a.key]
+    if a.brief:
+        print('\n\n'.join(brief_issue(i) for i in issues))
+        return
     emit(issues[0] if len(issues) == 1 else issues)
 
 
@@ -468,6 +498,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser('get', help='Detalle de un issue (sin changelog salvo --full)')
     p.add_argument('key', nargs='+', help='una o más keys (MSOF-1 MSOF-2 …)')
     p.add_argument('--full', action='store_true')
+    p.add_argument('--brief', action='store_true',
+                   help='texto compacto: estado, transiciones, links, descripción y últimos 3 comentarios recortados')
     p.add_argument('--json', action='store_true', help='sin efecto: get siempre emite JSON (aceptado para no fallar)')
     p.set_defaults(fn=cmd_get)
 

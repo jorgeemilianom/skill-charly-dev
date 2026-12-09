@@ -135,6 +135,29 @@ class SecretGuard(unittest.TestCase):
             self.assertFalse(sg.verdict("Bash", {"command": c}), c)
         self.assertFalse(sg.verdict("Read", {"file_path": "/w/Business/X/context.md"}))
 
+    def test_blocks_other_business_files_with_secrets(self):
+        """run-6: las fugas salían de Agent.md / INFRA.md, que también tienen contraseñas."""
+        tmp = tempfile.mkdtemp()
+        d = os.path.join(tmp, "Business", "Soft")
+        os.makedirs(d)
+        open(os.path.join(d, "Agent.md"), "w").write("$env:SSH_PASSWORD = 'Zq9!kk.77'\n")
+        open(os.path.join(d, "context.md"), "w").write("sin secretos\n")
+        old_s, old_root = sg._SECRETS, sg.live_root
+        sg._SECRETS, sg.live_root = ["Zq9!kk.77"], lambda: None
+        try:
+            for c in ["cat Business/Soft/Agent.md | head -150",
+                      f"cd {tmp}; grep -n -iE 'ssh|deploy' Business/Soft/Agent.md | grep -v -i pass",
+                      f"cd {d} && cat Agent.md"]:
+                self.assertTrue(sg.verdict("Bash", {"command": c}, cwd=tmp), c)
+            for c in ["cat Business/Soft/context.md",
+                      "cat Business/Soft/Agent.md | python3 scripts/access.py redact",
+                      "grep -l ssh Business/Soft/Agent.md"]:
+                self.assertFalse(sg.verdict("Bash", {"command": c}, cwd=tmp), c)
+            self.assertTrue(sg.verdict("Read", {"file_path": os.path.join(d, "Agent.md")}))
+            self.assertFalse(sg.verdict("Read", {"file_path": os.path.join(d, "context.md")}))
+        finally:
+            sg._SECRETS, sg.live_root = old_s, old_root
+
 
 if __name__ == "__main__":
     unittest.main()
