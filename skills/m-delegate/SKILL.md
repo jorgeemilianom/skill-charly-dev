@@ -147,10 +147,12 @@ Antes de delegar, `python3 $WS/scripts/delegate.py stats` y `python3 $WS/scripts
    contra la baseline estimada al iniciar la delegación.
    El script comprueba que el patch esté aplicado. Para un resultado sin patch, `--integrated-in` no
    hace falta. Si hubo retrabajo o rechazo, usar `review --verdict reworked|rejected --note "<por qué>"`.
-   Evaluar la experiencia del paso 3 con esa evidencia y correr `delegate.py cleanup <id>`; para
-   descartar un worktree reworked/rejected se exige `--discard --reason <motivo>` y la autorización
-   que corresponda para esa acción destructiva. Cleanup rechaza un
-   worktree cambiado después de review.
+   Evaluar la experiencia del paso 3 con esa evidencia. `review --verdict accepted` borra solo el
+   worktree y su rama cuando verifica la integración (`--keep-worktree` para conservarlo); para un
+   reworked/rejected, agregar `--discard` (motivo = `--note`) o correr después
+   `delegate.py cleanup <id> --discard --reason <motivo>`. Nunca se borra un worktree cambiado después de
+   review ni con ignorados no regenerables (node_modules, vendor y caches sí se van; un `.env` solo si es
+   copia idéntica del checkout principal). Lo que quede viejo lo barre `worktree_gc.py` (abajo).
 
 Al usuario, una línea por delegación: qué se delegó, a quién, resultado y si se integró.
 
@@ -198,10 +200,16 @@ Una tarea estimada en más de ~30 min (o con `split: true` del router) no la hac
 5. **Integrar**: revisar el diff completo (`git -C worktrees/orch-<id> diff <base>..HEAD`) y los hallazgos
    de la revisión cruzada, llevarlo a la rama del ticket con `git merge --squash orch/<id>`, validar ahí y
    cerrar con `orchestrate.py review <id> --integrated-in <checkout del ticket>` (registra el veredicto de
-   cada delegación; las reintentadas o aceptadas a mano quedan como `reworked`). Después, `delegate.py
-   cleanup` por delegación y `git worktree remove` + borrar la rama `orch/<id>`.
+   cada delegación; las reintentadas o aceptadas a mano quedan como `reworked`). El mismo `review` borra
+   los worktrees de las subtareas y `worktrees/orch-<id>` + la rama `orch/<id>` si su diff está aplicado en
+   el checkout del ticket (`--keep-worktrees` para conservarlos).
 
 Al usuario: una línea con el reparto (subtareas por agente), resultado y qué quedó para revisar.
+
+**Worktrees viejos** (MSOF-814): `python3 scripts/worktree_gc.py` lista los worktrees de `worktrees/` sin
+actividad hace >7 días que se pueden borrar sin perder trabajo (árbol limpio, sin commits propios o PR
+mergeado, sin cron/contenedor/proceso que los use) y los que se conservan con su motivo; `--apply` borra.
+Corre semanal dentro de `scripts/disk_maintenance.sh`.
 
 ## `stats`
 

@@ -18,6 +18,7 @@ Uso:
   orchestrate.py status <oid>
   orchestrate.py resume <oid> [--accept T] [--retry T [--agent codex|claude] [--tier X] [--note "..."]] [--skip T]
   orchestrate.py review <oid> --integrated-in <checkout> [--verdict accepted]   # cierra las delegaciones
+                                                 # y borra sus worktrees + orch-<id> si es seguro
 
 Plan (JSON):
   {"title": "...", "ticket": "MSOF-1", "repo": "projects/X", "base": "origin/develop",
@@ -689,8 +690,39 @@ def cmd_review(a):
                "--note", f"orquestación {st['id']}/{t['id']}" + (f": {a.note}" if a.note else "")]
         if t["mode"] == "write" and verdict == "accepted":
             cmd += ["--integrated-in", a.integrated_in]
+        if verdict != "accepted" and not a.keep_worktrees:
+            cmd.append("--discard")  # lo útil ya está en orch/<id>: el worktree de la subtarea sobra
+        if a.keep_worktrees:
+            cmd.append("--keep-worktree")
         r = sh(cmd)
         print((r.stdout or r.stderr).strip())
+    if not a.keep_worktrees:
+        print(remove_integration(st, a.integrated_in))
+
+
+def remove_integration(st, integrated_in):
+    """Borra worktrees/orch-<id> y la rama orch/<id> si su diff ya está aplicado en el checkout del ticket."""
+    wt = st["integration"]
+    if st.get("integration_removed_at"):
+        return f"integración {wt} ya borrada"
+    if not os.path.isdir(wt):
+        return f"integración {wt} no existe"
+    dirty = sh(["git", "-C", wt, "status", "--porcelain"]).stdout.strip()
+    if dirty:
+        return f"integración conservada: {wt} tiene cambios sin commitear"
+    patch = sh(["git", "-C", wt, "diff", "--binary", f"{st['base_sha']}..HEAD"]).stdout
+    if patch.strip():
+        check = subprocess.run(["git", "-C", integrated_in, "apply", "--reverse", "--check", "-"],
+                               input=patch, capture_output=True, text=True)
+        if check.returncode != 0:
+            return f"integración conservada: el diff de {st['branch']} no aparece aplicado en {integrated_in}"
+    r = sh(["git", "-C", st["repo"], "worktree", "remove", "--force", wt])
+    if r.returncode != 0:
+        return f"integración conservada: {r.stderr.strip()}"
+    sh(["git", "-C", st["repo"], "branch", "-D", st["branch"]])
+    st["integration_removed_at"] = now()
+    save_state(st)
+    return f"integración {wt} y rama {st['branch']} eliminadas"
 
 
 def main():
@@ -723,6 +755,8 @@ def main():
     v.add_argument("--integrated-in", required=True, help="checkout del ticket donde se integró orch/<id>")
     v.add_argument("--verdict", choices=["accepted", "reworked", "rejected"], default="accepted")
     v.add_argument("--note")
+    v.add_argument("--keep-worktrees", action="store_true",
+                   help="no borrar worktrees de subtareas ni el de integración (por defecto se borran si es seguro)")
     v.set_defaults(fn=cmd_review)
     a = ap.parse_args()
     a.fn(a)

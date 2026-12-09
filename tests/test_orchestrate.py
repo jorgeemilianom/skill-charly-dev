@@ -179,6 +179,31 @@ class EndToEndTest(unittest.TestCase):
         self.assertTrue(st["validation"]["passed"])
         self.assertIn("cross_review", st)
 
+    def test_review_removes_worktrees_once_integrated(self):
+        st, out = self.run_plan([task("a"), task("b")])
+        self.assertEqual(st["status"], "done", out)
+        wts = os.path.join(self.tmp.name, "worktrees")
+        self.assertTrue(any(n.startswith("delegate-") for n in os.listdir(wts)))
+        subprocess.run(["git", "-C", self.repo, "merge", "-q", "--ff-only", st["branch"]], check=True)
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "orchestrate.py"), "review", st["id"],
+                            "--integrated-in", self.repo], env=self.env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(os.listdir(wts), [], r.stdout)  # subtareas y orch-<id> borrados (MSOF-814)
+        branches = subprocess.run(["git", "-C", self.repo, "branch", "--format=%(refname:short)"],
+                                  capture_output=True, text=True).stdout.split()
+        self.assertEqual(branches, ["main"], r.stdout)
+
+    def test_review_keeps_integration_not_applied(self):
+        st, out = self.run_plan([task("a")])
+        r = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "orchestrate.py"), "review", st["id"],
+                            "--integrated-in", self.repo, "--verdict", "rejected", "--note", "no sirve"],
+                           env=self.env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("integración conservada", r.stdout)
+        self.assertTrue(os.path.isdir(st["integration"]))
+        self.assertFalse(any(n.startswith("delegate-") for n in os.listdir(os.path.join(self.tmp.name, "worktrees"))),
+                         r.stdout)  # la subtarea rechazada se descarta igual
+
     def test_cheap_tier_escalates_once_when_validation_fails(self):
         st, out = self.run_plan([task("a", brief="Objetivo: a WEAK_CHEAP", kind="mechanical"),
                                  task("b", kind="mechanical")])
