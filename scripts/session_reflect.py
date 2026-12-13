@@ -34,6 +34,15 @@ SCHEMA = {"type": "object", "additionalProperties": False, "properties": {
 }, "required": ["summary", "learnings"]}
 SENSITIVE = re.compile(r"(?i)(api[_ -]?key|access[_ -]?token|bearer\s+\S+|password\s*[:=]|secret\s*[:=]|-----BEGIN|https?://\S+@|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b\d{11,}\b)")
 TICKET = re.compile(r"\b[A-Z]{2,10}-\d+\b")
+NAMING_PROMPT = "Name this chat from the user's first request.\n"
+
+
+def naming_only(events):
+    """The chat-title helper has no work outcome to reflect on."""
+    return (len(events) == 2 and events[0][0] == "user"
+            and events[0][1].startswith(NAMING_PROMPT)
+            and "This is a naming-only task." in events[0][1]
+            and events[1][0] == "assistant")
 
 
 def session_chunks(since_days=14, quiet_minutes=10, limit=6, now=None):
@@ -60,8 +69,8 @@ def session_chunks(since_days=14, quiet_minutes=10, limit=6, now=None):
             end = start + len(raw)
             lines = raw.decode("utf-8", "replace").splitlines()
             events, _ = (miner.parse_claude if kind == "claude" else miner.parse_codex)(lines)
-            if not any(role == "user" for role, _ in events):
-                # Guardar el offset de chunks sin mensaje humano para no releerlos siempre.
+            if not any(role == "user" for role, _ in events) or naming_only(events):
+                # Guardar el offset de chunks sin trabajo para no releerlos ni pagar una reflexión.
                 found.append((kind, path, end, []))
                 continue
             found.append((kind, path, end, events))

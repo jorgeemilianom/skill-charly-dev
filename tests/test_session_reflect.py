@@ -10,6 +10,16 @@ spec.loader.exec_module(reflect)
 
 
 class SessionReflectTest(unittest.TestCase):
+    def test_naming_only_skips_exact_helper_task(self):
+        prompt = ("Name this chat from the user's first request.\n"
+                  "First request:\nArreglá el deploy\n"
+                  "This is a naming-only task. Do not edit files.")
+        self.assertTrue(reflect.naming_only([("user", prompt), ("assistant", "Arreglo del deploy")]))
+        self.assertFalse(reflect.naming_only([("user", prompt), ("assistant", "Arreglo del deploy"),
+                                              ("user", "Ahora sí arreglalo")]))
+        self.assertFalse(reflect.naming_only([("user", "Arreglá el deploy"),
+                                              ("assistant", "Ya está")]))
+
     def test_verifies_literal_evidence_and_user_correction(self):
         events = [("assistant", "El deploy salió bien."),
                   ("user", "No, primero verificá el destino del grupo antes de enviar.")]
