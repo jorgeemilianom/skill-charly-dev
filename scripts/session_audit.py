@@ -63,7 +63,8 @@ KNOWN = {
     "ssh-rechazado": (r"Permission denied \(publickey", "scripts/access.py find <ip|cliente> y access.py exec: no probar claves a ciegas"),
     "schema-no-cargado": (r"schema was not sent to the API", "ToolSearch select:<Tool> antes de usar una herramienta diferida (Monitor, etc.)"),
     "regex-enmascarado": (r"exceeds complexity limits", "no enmascarar secretos con grep/sed: `| python3 scripts/access.py redact`"),
-    "projects-usuario": (r"Usuario not found|requiere un usuario en sesi", "projects.py: assignee por nombre/id, no 'me' ni email"),
+    "projects-usuario": (r"Usuario not found|requiere un usuario en sesi",
+                          "verificar el usuario en `projects.py metadata`; si la API rechaza el email resuelto por `--assignee me`, usar su id"),
 }
 BARE_YES = re.compile(r"^\s*(s[ií]+|sisi|dale|ok|okay|avanz[aá]|avancemos|seg[uú]i|continu[aá]|listo|perfecto|"
                       r"adelante|hacelo)\b[\s,.!]*(\S+\s*){0,6}$", re.I)

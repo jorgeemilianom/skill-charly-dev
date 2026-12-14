@@ -79,6 +79,12 @@ class PrecheckTest(unittest.TestCase):
         prompt = "Identifica los tickets en sprint activo, aquellos que esten “por hacer” y toma uno para desarrollar."
         self.assertTrue(any(rx.search(prompt) for rx, _, _ in run_precheck.PRECHECKS))
 
+    def test_learning_prompt_injects_recent_audit(self):
+        prompt = "Necesito que analices sesiones recientes y generes aprendizaje que mejore el harness."
+        ctx = run_precheck.run(prompt)
+        self.assertIn("`session_audit.py` ya corrió (exit 0)", ctx)
+        self.assertIn("Auditoría de sesiones", ctx)
+
 
 class ReadNudgeTest(unittest.TestCase):
     def ev(self, size, tool="Read", path="/p/a.php", cmd=None):

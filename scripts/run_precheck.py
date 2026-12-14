@@ -18,6 +18,13 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 PRECHECKS = [
+    # La corrida periódica de aprendizaje releía auditorías solapadas y redescubría
+    # los mismos comandos. Entregar primero la ventana reciente, ya resumida.
+    (re.compile(r"(?:analiz\w*|analic\w*) (?:las )?sesiones recientes.*(?:aprendizaje|harness)", re.I | re.S),
+     [sys.executable, os.path.join(HERE, "session_audit.py"), "--days", "2"],
+     {0: "Auditoría reciente disponible arriba. Usala como punto de partida; verificá evidencia nueva "
+         "antes de escribir memoria o código. No repitas la auditoría de siete días salvo que falte contexto.",
+      2: "La auditoría falló; investigá el error antes de registrar aprendizajes."}),
     (re.compile(r"tickets? en sprint activo.*por hacer", re.I | re.S),
      [sys.executable, os.path.join(HERE, "sprint_triage.py")],
      {3: "NADA ACCIONABLE. Cerrá en este turno con un resumen de 2-4 líneas basado solo en esta salida: "
@@ -44,12 +51,13 @@ def run(prompt):
         if not rx.search(prompt or ""):
             continue
         try:
-            feed = prompt if os.path.basename(cmd[-1]) in STDIN_PROMPT else None
+            script = os.path.basename(cmd[1])
+            feed = prompt if script in STDIN_PROMPT else None
             r = subprocess.run(cmd, input=feed, capture_output=True, text=True, timeout=25)
             out, code = (r.stdout.strip() or r.stderr.strip())[-3000:], r.returncode
         except (OSError, subprocess.SubprocessError) as e:
             out, code = f"no se pudo correr: {e}", 2
-        name = os.path.basename(cmd[-1])
+        name = os.path.basename(cmd[1])
         return (f"[run_precheck] `{name}` ya corrió (exit {code}):\n{out}\n→ "
                 + advice.get(code, "Interpretá la salida; no vuelvas a correr el pre-chequeo."))
     return None
