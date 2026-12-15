@@ -100,6 +100,27 @@ class CorrectionRecall(unittest.TestCase):
 
 
 class SessionAudit(unittest.TestCase):
+    def test_long_session_counts_only_recent_events(self):
+        import datetime
+        import session_audit as sa
+        tmp = tempfile.mkdtemp()
+        p = os.path.join(tmp, "long.jsonl")
+        old = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=5)).isoformat()
+        now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        rows = [
+            {"timestamp": old, "type": "user", "message": {"content": "avanza con todo"}},
+            {"timestamp": old, "type": "assistant", "message": {"content": [{"type": "text", "text": "¿Avanzo?"}]}},
+            {"timestamp": old, "type": "user", "message": {"content": "sí"}},
+            {"timestamp": now, "type": "user", "message": {"content": "pedido nuevo"}},
+        ]
+        with open(p, "w") as f:
+            f.write("\n".join(json.dumps(r) for r in rows))
+        sa.transcripts = lambda days, ws=None, worktrees=True: [p]
+        sa.known_secrets = lambda: []
+        R = sa.audit(2)
+        self.assertEqual((R["sessions"], R["user_msgs"], R["bare_yes"], R["autonomy_asks"]),
+                         (1, 1, 0, 0))
+
     def test_counts_pauses_errors_and_commands(self):
         import session_audit as sa
         tmp = tempfile.mkdtemp()

@@ -21,6 +21,7 @@ Uso: session_audit.py [--days 7] [--save] [--json] | --session <id> [--top 12]
 """
 import argparse
 import collections
+import datetime
 import glob
 import hashlib
 import json
@@ -64,7 +65,8 @@ KNOWN = {
     "schema-no-cargado": (r"schema was not sent to the API", "ToolSearch select:<Tool> antes de usar una herramienta diferida (Monitor, etc.)"),
     "regex-enmascarado": (r"exceeds complexity limits", "no enmascarar secretos con grep/sed: `| python3 scripts/access.py redact`"),
     "projects-usuario": (r"Usuario not found|requiere un usuario en sesi",
-                          "verificar el usuario en `projects.py metadata`; si la API rechaza el email resuelto por `--assignee me`, usar su id"),
+                          "verificar `projects.py metadata` una vez; si `users` está vacío y la API rechaza email e id, "
+                          "registrar fallo del backend y no seguir probando variantes de `--assignee`"),
 }
 BARE_YES = re.compile(r"^\s*(s[ií]+|sisi|dale|ok|okay|avanz[aá]|avancemos|seg[uú]i|continu[aá]|listo|perfecto|"
                       r"adelante|hacelo)\b[\s,.!]*(\S+\s*){0,6}$", re.I)
@@ -182,6 +184,17 @@ def result_body(c):
     return json.dumps(body, ensure_ascii=False), 0
 
 
+def in_window(row, cutoff):
+    """Filtra eventos, no solo el mtime del transcript (una sesión puede durar días)."""
+    stamp = row.get("timestamp")
+    if not stamp:
+        return True  # transcripts sintéticos/antiguos sin timestamp
+    try:
+        return datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp() >= cutoff
+    except (TypeError, ValueError):
+        return False
+
+
 def audit(days, ws=WS, worktrees=True):
     R = {"sessions": 0, "user_msgs": 0, "bare_yes": 0, "autonomy_asks": 0, "autonomy_repeat_sessions": 0,
          "resumes": 0, "compactions": 0, "errors": collections.Counter(), "unknown_errors": collections.Counter(),
@@ -190,22 +203,24 @@ def audit(days, ws=WS, worktrees=True):
          "recurring": collections.defaultdict(list), "leaks": [], "src": [], "asks": 0, "reread": [],
          "images": []}
     secrets = known_secrets()
+    cutoff = time.time() - days * 86400
     for path in transcripts(days, ws, worktrees):
         sid = os.path.basename(path)[:8]
-        R["sessions"] += 1
+        active = False
+        leak_count = 0
         last_asst, autonomy_here, tools, turns, cache = "", 0, {}, 0, 0
         first_prompt, final_text = None, ""
         src_chars, asks, compacted, seen_reads, reread, ncalls, nimg = 0, 0, 0, {}, 0, 0, 0
-        if secrets:
-            body = open(path, errors="replace").read()
-            n = sum(body.count(x) for x in secrets)
-            if n:
-                R["leaks"].append((n, sid))
         for line in open(path, errors="replace"):
             try:
                 d = json.loads(line)
             except ValueError:
                 continue
+            if not in_window(d, cutoff):
+                continue
+            active = True
+            if secrets:
+                leak_count += sum(line.count(x) for x in secrets)
             m = d.get("message") or {}
             if d.get("type") == "assistant":
                 turns += 1
@@ -273,6 +288,11 @@ def audit(days, ws=WS, worktrees=True):
                     q = tail[tail.rfind("¿"):] if "¿" in tail else tail.splitlines()[-1]
                     R["pause_samples"].append(q[:100].replace("\n", " "))
                 last_asst = ""
+        if not active:
+            continue
+        R["sessions"] += 1
+        if leak_count:
+            R["leaks"].append((leak_count, sid))
         R["asks"] += asks
         if src_chars:
             R["src"].append((src_chars, asks, sid))
