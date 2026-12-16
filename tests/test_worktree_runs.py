@@ -103,6 +103,12 @@ class ReadNudgeTest(unittest.TestCase):
         self.assertIsNone(read_nudge.step(self.ev(90000), st))
         self.assertIsNone(read_nudge.step(self.ev(90000, path="/p/notes.md"), {}))
 
+    def test_large_bash_output_nudges_once_even_when_not_code(self):
+        st = {}
+        first = read_nudge.step(self.ev(25000, "Bash", cmd="python3 scripts/projects.py get MSOF-1"), st)
+        self.assertIn("--brief", first)
+        self.assertIsNone(read_nudge.step(self.ev(25000, "Bash", cmd="python3 scripts/projects.py get MSOF-2"), st))
+
 
 class NotifyToTest(unittest.TestCase):
     def test_to_overrides_phone_and_skips_group(self):
