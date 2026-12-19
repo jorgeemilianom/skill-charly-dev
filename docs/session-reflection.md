@@ -10,7 +10,7 @@ y sin herramientas produce una reflexión estructurada con presupuesto máximo d
 fragmento. El script exige que la cita de evidencia aparezca literalmente en la sesión y omite
 texto que parece contener credenciales o datos de contacto. Guarda el resumen y hasta tres
 aprendizajes candidatos en `memory/reflections/`, mediante `memory_store.py`.
-Las sesiones del helper que solo pone título al chat se cierran mecánicamente, sin invocar al modelo.
+Las sesiones del helper que solo pone título al chat, las consultas read-only de `delegate.py ask` se cierran mecánicamente, sin invocar al modelo. Los fragmentos sin respuesta del asistente esperan el siguiente ciclo, sin costo de IA. Si el filtro de datos sensibles deja el fragmento sin respuesta analizable, tampoco se llama al modelo.
 
 Las correcciones explícitas del usuario pasan por el recolector existente. Una regla solo entra en
 `memory/global_rules.json` si la corrección tiene evidencia del usuario, confianza alta y no se

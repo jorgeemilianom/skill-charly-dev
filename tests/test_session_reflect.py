@@ -1,5 +1,9 @@
 import importlib.util
+import json
+import tempfile
+import time
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 
@@ -19,6 +23,37 @@ class SessionReflectTest(unittest.TestCase):
                                               ("user", "Ahora sí arreglalo")]))
         self.assertFalse(reflect.naming_only([("user", "Arreglá el deploy"),
                                               ("assistant", "Ya está")]))
+
+    def test_skips_fragments_without_outcome_and_delegated_read_only_questions(self):
+        self.assertTrue(reflect.no_work_outcome([("user", "Investigá el bug")]))
+        brief = ("Objetivo: responder esta pregunta sobre el código del directorio actual, sin modificar nada.\n"
+                 "Pregunta: ¿Dónde se calcula el precio?")
+        self.assertTrue(reflect.no_work_outcome([("user", brief), ("assistant", "Está en price.py:42")]))
+        self.assertFalse(reflect.no_work_outcome([("user", "Investigá el bug"),
+                                                  ("assistant", "Encontré la causa")]))
+        self.assertFalse(reflect.no_work_outcome([("user", brief), ("assistant", "Está en price.py:42"),
+                                                  ("user", "Eso no es correcto")]))
+
+    def test_waits_for_assistant_without_losing_user_prompt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            transcript = Path(tmp) / "session.jsonl"
+            user = {"type": "user", "message": {"content": "Investigá el bug"}}
+            assistant = {"type": "assistant", "message": {"content": [
+                {"type": "text", "text": "Encontré la causa"}]}}
+            transcript.write_text(json.dumps(user) + "\n")
+            with patch.object(reflect.miner, "transcripts", return_value=[("claude", str(transcript))]), \
+                 patch.object(reflect.ms, "read_json", return_value={}):
+                self.assertEqual([], reflect.session_chunks(quiet_minutes=0, now=time.time() + 1))
+                with transcript.open("a") as stream:
+                    stream.write(json.dumps(assistant) + "\n")
+                chunks = reflect.session_chunks(quiet_minutes=0, now=time.time() + 1)
+                self.assertEqual(1, len(chunks))
+                self.assertEqual([("user", "Investigá el bug"),
+                                  ("assistant", "Encontré la causa")], chunks[0][3])
+
+    def test_sensitive_filter_cannot_leave_user_only_reflection(self):
+        self.assertEqual([], reflect.reflect([("user", "Revisá los logs"),
+                                               ("assistant", "password=hidden")])["learnings"])
 
     def test_verifies_literal_evidence_and_user_correction(self):
         events = [("assistant", "El deploy salió bien."),
