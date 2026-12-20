@@ -19,6 +19,7 @@ SCRIPTS = os.path.join(WS, "scripts")
 sys.path.insert(0, SCRIPTS)
 import notify  # noqa: E402
 import projects  # noqa: E402
+import masajes_today  # noqa: E402
 import read_nudge  # noqa: E402
 import run_precheck  # noqa: E402
 
@@ -84,6 +85,32 @@ class PrecheckTest(unittest.TestCase):
         ctx = run_precheck.run(prompt)
         self.assertIn("`session_audit.py` ya corrió (exit 0)", ctx)
         self.assertIn("Auditoría de sesiones", ctx)
+
+    def test_scheduled_masajes_prompt_matches(self):
+        prompt = ("quiero que ingreses a backoffice, en business MasajesEnSantaFe valides los turnos "
+                  "que hay hoy asignados y me mandes un reporte por whatsapp")
+        self.assertTrue(run_precheck.PRECHECKS[0][0].search(prompt))
+
+
+class MasajesTodayTest(unittest.TestCase):
+    def test_report_counts_appointments_and_blocks(self):
+        day = __import__("datetime").date(2026, 12, 18)
+        events = [
+            {"type": "block", "status": "confirmed", "start_time": "2026-12-18 09:00:00",
+             "end_time": "2026-12-18 17:00:00", "title": "MELI"},
+            {"type": "appointment", "status": "confirmed", "start_time": "2026-12-18 18:00:00",
+             "end_time": "2026-12-18 19:00:00", "client": {"name": "Ana"}},
+        ]
+        text = masajes_today.report(day, events)
+        self.assertIn("Turnos confirmados: 1", text)
+        self.assertIn("18:00–19:00 · Ana", text)
+        self.assertIn("Bloqueos: 1", text)
+        self.assertIn("09:00–17:00 · MELI", text)
+
+    def test_limit_rejects_incomplete_report(self):
+        day = __import__("datetime").date(2026, 12, 18)
+        with self.assertRaisesRegex(ValueError, "incompleto"):
+            masajes_today.report(day, [{"type": "block"}] * 100)
 
 
 class ReadNudgeTest(unittest.TestCase):

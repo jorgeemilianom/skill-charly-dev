@@ -18,6 +18,12 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 PRECHECKS = [
+    (re.compile(r"ingreses a backoffice.*MasajesEnSantaFe.*turnos.*hoy.*whatsapp", re.I | re.S),
+     [sys.executable, os.path.join(HERE, "masajes_today.py")],
+     {0: "El reporte de agenda ya está arriba. Enviá exactamente ese texto por WhatsApp mediante "
+         "`scripts/notify.sh --project MasajesSantaFe --message-file <archivo> --test-personal`; "
+         "después informá el resultado del envío. No vuelvas a consultar la agenda.",
+      2: "La consulta de agenda falló. Investigá el error antes de enviar un reporte; no inventes turnos."}),
     # La corrida periódica de aprendizaje releía auditorías solapadas y redescubría
     # los mismos comandos. Entregar primero la ventana reciente, ya resumida.
     (re.compile(r"(?:analiz\w*|analic\w*) (?:las )?sesiones recientes.*(?:aprendizaje|harness)", re.I | re.S),
@@ -46,6 +52,14 @@ PRECHECKS = [
 STDIN_PROMPT = {"client_match.py"}  # pre-chequeos que reciben el prompt por stdin
 
 
+def compact_output(value, limit=3000):
+    value = value.strip()
+    if len(value) <= limit:
+        return value
+    head = 700
+    return value[:head].rstrip() + "\n[… salida intermedia omitida …]\n" + value[-(limit - head - 35):].lstrip()
+
+
 def run(prompt):
     for rx, cmd, advice in PRECHECKS:
         if not rx.search(prompt or ""):
@@ -54,7 +68,7 @@ def run(prompt):
             script = os.path.basename(cmd[1])
             feed = prompt if script in STDIN_PROMPT else None
             r = subprocess.run(cmd, input=feed, capture_output=True, text=True, timeout=25)
-            out, code = (r.stdout.strip() or r.stderr.strip())[-3000:], r.returncode
+            out, code = compact_output(r.stdout or r.stderr), r.returncode
         except (OSError, subprocess.SubprocessError) as e:
             out, code = f"no se pudo correr: {e}", 2
         name = os.path.basename(cmd[1])
