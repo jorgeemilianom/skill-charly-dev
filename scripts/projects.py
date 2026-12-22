@@ -24,6 +24,7 @@ Uso rápido:
   projects.py worklog MSOF-12 90 --comment "..."
   projects.py link MSOF-12 MSOF-13 --type blocks
   projects.py metadata | sprints [--status active] | url MSOF-12
+  projects.py attachment MSOF-12 27 --out /tmp/x     (descarga un adjunto; ids en `get`)
   projects.py tool <tool_name> --args '{"...": "..."}'   (cualquier tool MCP, crudo)
 
 Exit: 0 ok · 1 error de la tool/API · 2 uso/config.
@@ -167,6 +168,10 @@ def call_tool(name: str, arguments: dict) -> object:
     return _parse_response(raw)
 
 
+# Bloques binarios (resource/image) de la última respuesta: _parse_response solo devuelve el texto.
+LAST_BLOBS: list[dict] = []
+
+
 def _parse_response(raw: str) -> object:
     text = raw.strip()
     if text.startswith('event:') or text.startswith('data:'):  # respuesta en formato SSE
@@ -181,6 +186,8 @@ def _parse_response(raw: str) -> object:
         raise ToolError(f"MCP {err.get('code')}: {err.get('message')}")
     result = msg.get('result') or {}
     content = result.get('content') or []
+    LAST_BLOBS[:] = [c.get('resource', c) for c in content
+                     if c.get('type') in ('resource', 'image') and (c.get('resource', c).get('blob') or c.get('data'))]
     payload = '\n'.join(c.get('text', '') for c in content if c.get('type') == 'text')
     if result.get('isError'):
         raise ToolError(payload.removeprefix('Error: ') or 'La tool devolvió error')
@@ -460,6 +467,20 @@ def cmd_url(a):
     print(issue_url(a.key))
 
 
+def cmd_attachment(a):
+    import base64
+    meta = call_tool('projects_attachment_get', {'issue_key': a.key, 'attachment_id': a.id})
+    if not LAST_BLOBS:
+        raise ToolError('La tool no devolvió contenido binario para ese adjunto')
+    name = Path((meta or {}).get('file_name') or f'{a.key}-attachment-{a.id}').name if isinstance(meta, dict) else f'{a.key}-attachment-{a.id}'
+    out = Path(a.out or '.')
+    out.mkdir(parents=True, exist_ok=True)
+    dest = out / name
+    blob = LAST_BLOBS[0]
+    dest.write_bytes(base64.b64decode(blob.get('blob') or blob.get('data')))
+    print(dest)
+
+
 def cmd_tool(a):
     try:
         args = json.loads(a.args) if a.args else {}
@@ -565,6 +586,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser('url', help='Link del issue en el backoffice')
     p.add_argument('key')
     p.set_defaults(fn=cmd_url)
+
+    p = sub.add_parser('attachment', help='Descarga un adjunto (attachments[].id de get) a un archivo')
+    p.add_argument('key')
+    p.add_argument('id', type=int)
+    p.add_argument('--out', help='Directorio destino (default: actual)')
+    p.set_defaults(fn=cmd_attachment)
 
     p = sub.add_parser('tool', help='Invoca cualquier tool MCP con argumentos JSON')
     p.add_argument('name')
