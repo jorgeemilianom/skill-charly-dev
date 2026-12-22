@@ -62,6 +62,23 @@ class AuditImages(unittest.TestCase):
                                                         {"type": "text", "text": "ok"}]})
         self.assertEqual((txt, n), ("ok", 1))
 
+    def test_sent_report_with_no_appointments_is_action(self):
+        self.assertFalse(session_audit.is_noop("Le envié el reporte por WhatsApp.\nNo hay turnos pendientes."))
+        self.assertTrue(session_audit.is_noop("No hay tickets disponibles hoy."))
+
+    def test_interrupted_run_is_not_noop(self):
+        from collections import Counter
+        report = session_audit.render({
+            "sessions": 1, "user_msgs": 1, "resumes": 0, "compactions": 0,
+            "bare_yes": 0, "autonomy_asks": 0, "autonomy_repeat_sessions": 0,
+            "errors": Counter(), "unknown_errors": Counter(), "cmd": Counter(),
+            "cmd_sessions": {}, "src": [], "reread": [], "out_chars": Counter(),
+            "leaks": [], "heavy": [], "images": [], "pause_samples": [],
+            "recurring": {"x": [{"prompt": "corrida", "noop": False, "incomplete": True,
+                                  "calls": 0, "cache": 0}] * 3},
+        }, 7)
+        self.assertIn("0 sin acción, 3 sin respuesta final", report)
+
 
 if __name__ == "__main__":
     unittest.main()

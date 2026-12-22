@@ -195,6 +195,12 @@ def in_window(row, cutoff):
         return False
 
 
+def is_noop(final_text):
+    """Solo clasificar como cierre sin acción si el comienzo lo dice; un reporte puede incluir «No hay…»."""
+    first = final_text[:600].lstrip(" *#\n")
+    return bool(first and NOOP.match(first) and not DID.search(first))
+
+
 def audit(days, ws=WS, worktrees=True):
     R = {"sessions": 0, "user_msgs": 0, "bare_yes": 0, "autonomy_asks": 0, "autonomy_repeat_sessions": 0,
          "resumes": 0, "compactions": 0, "errors": collections.Counter(), "unknown_errors": collections.Counter(),
@@ -305,7 +311,9 @@ def audit(days, ws=WS, worktrees=True):
             R["images"].append((nimg, sid))
         if first_prompt:
             key = hashlib.sha1(first_prompt[:500].encode()).hexdigest()[:8]
-            R["recurring"][key].append({"sid": sid, "cache": cache, "turns": turns, "noop": bool(NOOP.search(final_text[:600]) and not DID.search(final_text[:600])), "calls": ncalls,
+            R["recurring"][key].append({"sid": sid, "cache": cache, "turns": turns,
+                                        "incomplete": not bool(final_text),
+                                        "noop": is_noop(final_text), "calls": ncalls,
                                         "prompt": first_prompt[:70].replace("\n", " ")})
     R["heavy"] = sorted(R["heavy"], reverse=True)[:5]
     R["recurring"] = {k: v for k, v in R["recurring"].items() if len(v) >= 3}
@@ -377,7 +385,8 @@ def render(R, days):
     skip = {"grep", "sed", "cat", "ls", "head", "tail", "find", "wc", "mkdir", "for", "awk", "cp", "rm", "[", "do", "du",
             "timeout", "sleep", "date", "which", "ps", "free", "diff", "sudo", "until", "while", "if", "python3 - <<'EOF'",
             "python3 -c \"", "python3 -c \"import"}
-    rep = [r for r in sorted(rep, reverse=True) if r[2] not in skip and not re.match(r"^[($]|^\w+=\$\(", r[2])]
+    rep = [r for r in sorted(rep, reverse=True) if r[2] not in skip and not re.match(
+        r"^[($]|^\w+=\$\(|^(?:import$|python3 - <<|f=|git status\b|git log\b|git branch --show-current$)", r[2])]
     L += [f"- {k} — {v} usos en {ns} sesiones" for ns, v, k in rep[:20]]
     if R["src"]:
         tot = sum(c for c, _, _ in R["src"])
@@ -404,11 +413,13 @@ def render(R, days):
     if R["recurring"]:
         L += ["", "## Prompts recurrentes (corridas programadas)"]
         for k, runs in R["recurring"].items():
-            noop = [r for r in runs if r["noop"] or not r.get("calls")]
+            incomplete = sum(r.get("incomplete", False) for r in runs)
+            noop = [r for r in runs if r["noop"]]
             cheap = [r for r in noop if r.get("calls", 1) <= 1]   # cortadas por run_precheck: 0-1 llamadas
             costly = [r for r in noop if r not in cheap]
             waste = sum(r["cache"] for r in costly)
-            line = (f"- «{runs[0]['prompt']}…» — {len(runs)} corridas, {len(noop)} sin acción: {len(cheap)} cortadas "
+            line = (f"- «{runs[0]['prompt']}…» — {len(runs)} corridas, {len(noop)} sin acción, "
+                    f"{incomplete} sin respuesta final: {len(cheap)} cortadas "
                     f"en ≤1 llamada (pre-chequeo OK), {len(costly)} con exploración ({waste/1e6:.1f}M tokens de cache).")
             if costly:
                 line += (" Si hay pre-chequeo mecánico, sumarlo a PRECHECKS de scripts/run_precheck.py para que"

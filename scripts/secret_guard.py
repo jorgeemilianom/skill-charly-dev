@@ -17,6 +17,7 @@ leer cualquier archivo de Business/ o scripts/local/ que contenga un secreto con
 Ante cualquier error sale 0 sin output (nunca rompe la sesión).
 """
 import json
+import glob
 import os
 import re
 import shlex
@@ -124,10 +125,15 @@ def live_root():
 
 def risky(arg, cwd):
     """Relativo al cwd, o al workspace vivo (los worktrees de corrida leen Business/ de ahí)."""
-    if has_secret(resolve(arg, cwd)):
+    def matches(path):
+        # Un comando como `head Business/Cliente/*.md` expande el glob en Bash.
+        # Evaluar el patrón literal dejaba pasar Agent.md con contraseñas.
+        return any(has_secret(p) for p in (glob.glob(path) if glob.has_magic(path) else [path]))
+
+    if matches(resolve(arg, cwd)):
         return True
     root = None if os.path.isabs(arg) else live_root()
-    return bool(root) and has_secret(os.path.join(root, arg))
+    return bool(root) and matches(os.path.join(root, arg))
 
 
 def verdict(tool, inp, cwd=None):

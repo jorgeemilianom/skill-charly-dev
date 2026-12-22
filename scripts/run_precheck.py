@@ -19,10 +19,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 PRECHECKS = [
     (re.compile(r"ingreses a backoffice.*MasajesEnSantaFe.*turnos.*hoy.*whatsapp", re.I | re.S),
-     [sys.executable, os.path.join(HERE, "masajes_today.py")],
-     {0: "El reporte de agenda ya está arriba. Enviá exactamente ese texto por WhatsApp mediante "
-         "`scripts/notify.sh --project MasajesSantaFe --message-file <archivo> --test-personal`; "
-         "después informá el resultado del envío. No vuelvas a consultar la agenda.",
+     [sys.executable, os.path.join(HERE, "masajes_today.py"), "--prepare"],
+     {0: "El reporte y la ruta del archivo privado ya están arriba. Enviá el archivo por WhatsApp en "
+         "una llamada: `scripts/notify.sh --project MasajesSantaFe --message-file <ruta indicada> "
+         "--test-personal`; después informá el resultado. No vuelvas a consultar la agenda ni "
+         "reconstruyas el envío leyendo notify.py o notifications.md.",
       2: "La consulta de agenda falló. Investigá el error antes de enviar un reporte; no inventes turnos."}),
     # La corrida periódica de aprendizaje releía auditorías solapadas y redescubría
     # los mismos comandos. Entregar primero la ventana reciente, ya resumida.

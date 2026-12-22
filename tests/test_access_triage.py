@@ -153,6 +153,8 @@ class SecretGuard(unittest.TestCase):
                       "cat Business/Soft/Agent.md | python3 scripts/access.py redact",
                       "grep -l ssh Business/Soft/Agent.md"]:
                 self.assertFalse(sg.verdict("Bash", {"command": c}, cwd=tmp), c)
+            self.assertTrue(sg.verdict("Bash", {"command":
+                "head -40 Business/Soft/*.md 2>/dev/null"}, cwd=tmp))
             self.assertTrue(sg.verdict("Read", {"file_path": os.path.join(d, "Agent.md")}))
             self.assertFalse(sg.verdict("Read", {"file_path": os.path.join(d, "context.md")}))
         finally:

@@ -90,6 +90,8 @@ class PrecheckTest(unittest.TestCase):
         prompt = ("quiero que ingreses a backoffice, en business MasajesEnSantaFe valides los turnos "
                   "que hay hoy asignados y me mandes un reporte por whatsapp")
         self.assertTrue(run_precheck.PRECHECKS[0][0].search(prompt))
+        self.assertIn("--prepare", run_precheck.PRECHECKS[0][1])
+        self.assertIn("--message-file", run_precheck.PRECHECKS[0][2][0])
 
 
 class MasajesTodayTest(unittest.TestCase):
@@ -111,6 +113,15 @@ class MasajesTodayTest(unittest.TestCase):
         day = __import__("datetime").date(2026, 12, 18)
         with self.assertRaisesRegex(ValueError, "incompleto"):
             masajes_today.report(day, [{"type": "block"}] * 100)
+
+    def test_prepare_creates_private_file_with_exact_report(self):
+        path = masajes_today.prepare("Agenda Masajes — prueba")
+        try:
+            with open(path, encoding="utf-8") as saved:
+                self.assertEqual(saved.read(), "Agenda Masajes — prueba\n")
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        finally:
+            os.unlink(path)
 
 
 class ReadNudgeTest(unittest.TestCase):

@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Reporte de la agenda de Masajes Santa Fe para la corrida diaria (solo lectura)."""
 import datetime as dt
+import argparse
 import os
 import sys
+import tempfile
+import time
 from zoneinfo import ZoneInfo
 
 os.environ.setdefault("PROJECTS_MCP_KEY_FILE", "~/.env.masajes-mcp")
@@ -47,12 +50,43 @@ def hours(event):
     return f"{start:%H:%M}–{end:%H:%M}"
 
 
-def main():
-    day = dt.datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date()
-    args = {"date_from": f"{day}T00:00:00", "date_to": f"{day}T23:59:59", "limit": 100}
+def prepare(text):
+    """Deja el reporte listo para notify.sh sin exponer nombres en el comando de envío."""
+    # La corrida es diaria: borrar reportes viejos propios para no acumular datos de agenda en /tmp.
+    for entry in os.scandir(tempfile.gettempdir()):
+        try:
+            if (entry.name.startswith("masajes-agenda-") and entry.name.endswith(".txt")
+                    and entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_uid == os.getuid()
+                    and entry.stat(follow_symlinks=False).st_mtime < time.time() - 86400):
+                os.unlink(entry.path)
+        except OSError:
+            pass
+    path = None
     try:
-        print(report(day, projects.call_tool("appointments_get_list", args)))
-    except (projects.ConfigError, projects.ToolError, ValueError) as exc:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix="masajes-agenda-",
+                                         suffix=".txt", delete=False) as out:
+            path = out.name
+            out.write(text + "\n")
+        os.chmod(path, 0o600)
+        return path
+    except Exception:
+        if path:
+            os.unlink(path)
+        raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prepare", action="store_true", help="crear archivo privado para notify.sh")
+    args = parser.parse_args()
+    day = dt.datetime.now(ZoneInfo("America/Argentina/Buenos_Aires")).date()
+    query = {"date_from": f"{day}T00:00:00", "date_to": f"{day}T23:59:59", "limit": 100}
+    try:
+        body = report(day, projects.call_tool("appointments_get_list", query))
+        if args.prepare:
+            print(f"Archivo privado para enviar: {prepare(body)}")
+        print(body)
+    except (projects.ConfigError, projects.ToolError, ValueError, OSError) as exc:
         print(f"Agenda no disponible: {exc}", file=sys.stderr)
         return 2
     return 0
