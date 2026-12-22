@@ -111,6 +111,32 @@ class Triage(unittest.TestCase):
         R = st.classify([], [issue("D", "in_progress", comments=[ok])])
         self.assertEqual([x["key"] for x in R["deploy_ok"]], ["D"])
 
+    def test_no_active_sprint_exits_3_without_keyerror(self):
+        """MSOF-869: con el siguiente sprint en `planned`, search devuelve {"total": 0} sin `issues`."""
+        import contextlib
+        import io
+        calls = {"sprints": [], "search": {"total": 0}}
+        old_pm, old_state = st.pm, st.STATE
+        st.pm = lambda *a: calls[a[0]]
+        st.STATE = os.path.join(tempfile.mkdtemp(), "last.json")
+        old_argv = sys.argv
+        try:
+            self.assertEqual(st.issues_of({"total": 0}), [])
+            for argv in (["x", "--no-save"], ["x", "--json"]):
+                sys.argv = argv
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(st.main(), 3)
+                self.assertIn("SIN SPRINT ACTIVO" if "--json" not in argv else '"no_active_sprint": true',
+                              out.getvalue())
+            sys.argv = ["x"]
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(st.main(), 3)
+            self.assertIn("sin cambios desde", out.getvalue())
+        finally:
+            st.pm, st.STATE, sys.argv = old_pm, old_state, old_argv
+
 
 class SecretGuard(unittest.TestCase):
     def test_blocks_raw_reads(self):

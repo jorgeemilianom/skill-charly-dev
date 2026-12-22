@@ -20,7 +20,8 @@ Clasificación (sin interpretar código, solo datos del gestor de proyectos vía
 
 Uso: sprint_triage.py [--json] [--no-save]
 Salida: 0 = hay algo accionable · 3 = nada accionable (y `sin cambios` si la huella es igual a la
-anterior) · 2 = error consultando el gestor. Huella en memory/evidence/sprint_triage/last.json.
+anterior), incluido «sin sprint activo» (ningún sprint en estado active: p. ej. el siguiente quedó
+`planned`) · 2 = error consultando el gestor. Huella en memory/evidence/sprint_triage/last.json.
 """
 import argparse
 import datetime as dt
@@ -95,10 +96,37 @@ def classify(todo, active):
     return R
 
 
+def issues_of(resp):
+    """`search` omite la clave `issues` cuando no hay resultados (`{"total": 0}`)."""
+    return (resp or {}).get("issues") or []
+
+
 def fingerprint(issues):
     rows = sorted((i["issue_key"], i.get("state_name"), i.get("updated_at"), len(i.get("comments") or []),
                    len(i.get("changelog") or [])) for i in issues)
     return hashlib.sha256(json.dumps(rows).encode()).hexdigest()[:16]
+
+
+def no_active_sprint(a):
+    """Sin sprint activo no hay nada que tomar: sale con 3 (nada accionable), sin excepción."""
+    R = {"sprint": None, "no_active_sprint": True, "actionable": False, "fingerprint": "no-active-sprint",
+         "blocked": [], "needs_context": [], "candidates": [], "deploy_ok": [], "deploy_hint": [], "in_progress": []}
+    prev = {}
+    try:
+        prev = json.load(open(STATE))
+    except (OSError, ValueError):
+        pass
+    R["unchanged_since"] = prev.get("at") if prev.get("fingerprint") == R["fingerprint"] else None
+    if not a.no_save:
+        os.makedirs(os.path.dirname(STATE), exist_ok=True)
+        keep_at = R["unchanged_since"] or dt.datetime.now().isoformat(timespec="minutes")
+        json.dump({"fingerprint": R["fingerprint"], "at": keep_at, "actionable": False}, open(STATE, "w"))
+    if a.json:
+        print(json.dumps(R, ensure_ascii=False, indent=1))
+    else:
+        print("SIN SPRINT ACTIVO — ningún sprint en estado active (activar el siguiente es tarea del humano). "
+              "NADA ACCIONABLE" + (f" — sin cambios desde {R['unchanged_since']}" if R["unchanged_since"] else ""))
+    return 3
 
 
 def main():
@@ -111,12 +139,14 @@ def main():
         return 2
     try:
         sprint = next((s for s in pm("sprints", "--status", "active", "--json")), None)
-        lst = pm("search", "--sprint", "active", "--limit", "200", "--json")["issues"]
+        lst = issues_of(pm("search", "--sprint", "active", "--limit", "200", "--json"))
         open_ = [i for i in lst if i.get("state_category") != "done"]
         full = {i["issue_key"]: pm("get", i["issue_key"], "--full") for i in open_}
     except (RuntimeError, ValueError, subprocess.SubprocessError) as e:
         print(f"sprint_triage: {e}", file=sys.stderr)
         return 2
+    if sprint is None and not lst:
+        return no_active_sprint(a)
     todo = [full[i["issue_key"]] for i in open_ if i.get("state_category") == "todo"]
     R = classify(todo, list(full.values()))
     R["sprint"] = {k: sprint.get(k) for k in ("name", "start_date", "end_date")} if sprint else None
