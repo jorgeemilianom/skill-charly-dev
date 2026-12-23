@@ -9,7 +9,8 @@ nada cambió desde la corrida anterior, sale con código 3 y la corrida termina 
 
 Clasificación (sin interpretar código, solo datos del gestor de proyectos vía scripts/projects.py):
 - todo bloqueado: el último comentario interno dice "falta contexto" y después no hubo cambios del
-  usuario (comentarios nuevos o changelog con autor).
+  usuario (comentarios o changelog con autor humano), sin importar el largo de la descripción
+  (MSOF-865: tickets con descripción larga pero sin definición se re-tomaban en cada corrida).
 - todo sin contexto: descripción vacía/corta y todavía sin ese comentario → acción: comentar.
 - todo candidato: tiene descripción → acción: desarrollar.
 - deploy autorizado: comentario interno con OK explícito ("se puede deployar", "ok deploy", "aprobado
@@ -44,6 +45,7 @@ DEPLOY_OK = re.compile(r"se puede deploy|pod[eé]s deploy|ok (para )?(el )?deplo
 DEPLOY_HINT = re.compile(r"listo para (deploy|instalar|subir|prod)", re.I)
 DEPLOYED = re.compile(r"desplegad|deployad|instalad[oa] en|en producci[oó]n \(|subido a prod", re.I)
 MIN_DESC = 40
+PLANNING_FIELDS = {"sprint_id", "assignee_user_id", "priority", "sort_order", "position", "status"}
 
 
 def pm(*args):
@@ -59,11 +61,14 @@ def internal(issue):
 
 
 def user_changes_after(issue, ts):
-    """¿Hubo algo del humano después de ts? changelog con autor o un comentario posterior."""
-    for ch in issue.get("changelog") or []:
-        if ch.get("created_at", "") > ts and ch.get("author_name"):
-            return True
-    return any(c.get("created_at", "") > ts for c in issue.get("comments") or [])
+    """¿Hubo algo del humano después de ts? changelog o comentario con autor. Los comentarios del
+    agente (vía MCP) no traen autor: no cuentan como contexto nuevo."""
+    def human(x):
+        return x.get("created_at", "") > ts and bool(x.get("author_name") or x.get("author_user_id") or x.get("user_id"))
+    if any(human(c) for c in issue.get("comments") or []):
+        return True
+    # Mover de sprint, reasignar o repriorizar es planificación, no contexto (MSOF-804 seguía en TOMAR).
+    return any(human(ch) and ch.get("field") not in PLANNING_FIELDS for ch in issue.get("changelog") or [])
 
 
 def classify(todo, active):
@@ -71,11 +76,10 @@ def classify(todo, active):
     for i in todo:
         desc = (i.get("description") or "").strip()
         nc = [c for c in internal(i) if NO_CONTEXT.search(c.get("body", ""))]
-        if len(desc) < MIN_DESC:
-            if nc and not user_changes_after(i, nc[-1]["created_at"]):
-                R["blocked"].append({"key": i["issue_key"], "summary": i["summary"], "since": nc[-1]["created_at"]})
-            else:
-                R["needs_context"].append({"key": i["issue_key"], "summary": i["summary"]})
+        if nc and not user_changes_after(i, nc[-1]["created_at"]):
+            R["blocked"].append({"key": i["issue_key"], "summary": i["summary"], "since": nc[-1]["created_at"]})
+        elif len(desc) < MIN_DESC:
+            R["needs_context"].append({"key": i["issue_key"], "summary": i["summary"]})
         else:
             R["candidates"].append({"key": i["issue_key"], "summary": i["summary"], "priority": i.get("priority"),
                                     "client": i.get("client_name") or i.get("parent_summary")})

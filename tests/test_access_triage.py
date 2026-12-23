@@ -97,6 +97,49 @@ class Triage(unittest.TestCase):
         R = st.classify([issue("A", comments=[nc], changelog=[upd])], [])
         self.assertEqual([x["key"] for x in R["needs_context"]], ["A"])
 
+    def test_long_description_blocked_by_no_context_comment(self):
+        """MSOF-865: descripción larga + comentario interno de falta de contexto vigente → bloqueado."""
+        nc = {"created_at": "2026-12-17 05:01", "body": "Revisión del sprint activo: falta contexto para iniciar."}
+        own = {"created_at": "2026-12-17 06:00", "body": "Nota interna del agente sin autor."}
+        moved = {"created_at": "2026-12-21 12:50", "author_name": "Jorge", "field": "sprint_id"}
+        R = st.classify([issue("L", desc="x" * 500, comments=[nc, own], changelog=[moved])], [])
+        self.assertEqual([x["key"] for x in R["blocked"]], ["L"])
+        self.assertEqual(R["candidates"], [])
+
+    def test_human_comment_after_unblocks_long_description(self):
+        nc = {"created_at": "2026-12-17 05:01", "body": "Falta contexto para tomar el ticket."}
+        reply = {"created_at": "2026-12-17 08:00", "author_name": "Jorge", "body": "Definido: hacer X."}
+        R = st.classify([issue("L", desc="x" * 500, comments=[nc, reply])], [])
+        self.assertEqual([x["key"] for x in R["candidates"]], ["L"])
+        R = st.classify([issue("S", comments=[nc, reply])], [])
+        self.assertEqual([x["key"] for x in R["needs_context"]], ["S"])
+
+    def test_blocked_only_is_not_actionable_and_unchanged(self):
+        """Sin cambios accionables sale con 3 y marca «sin cambios» para no repetir comentarios."""
+        import contextlib
+        import io
+        nc = {"created_at": "2026-12-17 05:01", "body": "Falta contexto."}
+        full = issue("MSOF-1", desc="x" * 500, comments=[nc])
+        full.update(updated_at="2026-12-17 05:01", priority="medium")
+        calls = {"sprints": [{"name": "s", "start_date": "2026-12-01", "end_date": "2099-01-01"}],
+                 "search": {"issues": [full]}, "get": full}
+        old_pm, old_state, old_argv = st.pm, st.STATE, sys.argv
+        st.pm = lambda *a: calls[a[0]]
+        st.STATE = os.path.join(tempfile.mkdtemp(), "last.json")
+        try:
+            sys.argv = ["x"]
+            outs = []
+            for _ in range(2):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(st.main(), 3)
+                outs.append(out.getvalue())
+            self.assertIn("bloqueado  MSOF-1", outs[0])
+            self.assertNotIn("TOMAR", outs[0])
+            self.assertIn("sin cambios desde", outs[1])
+        finally:
+            st.pm, st.STATE, sys.argv = old_pm, old_state, old_argv
+
     def test_candidate_and_deploy(self):
         R = st.classify([issue("B", desc="x" * 60)], [])
         self.assertEqual([x["key"] for x in R["candidates"]], ["B"])
